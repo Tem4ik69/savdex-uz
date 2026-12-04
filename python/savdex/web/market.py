@@ -72,7 +72,8 @@ _POINT_TABS = ("issue", "batches", "unclaimed", "cash")
 #: пока адреса на сервере нет (resources/js/market/staff/data.ts). Свой
 #: список, а не market_open(): маркетплейс откроют и на боевом, а образец
 #: там не нужен никогда — сотрудник выдал бы настоящий заказ по коду из
-#: образца. Опечатка или пустой APP_ENV образец не включают.
+#: образца. Опечатка в APP_ENV образец не включает; без APP_ENV —
+#: «local», как во всём проекте (на машинах его ставит образ: production).
 STAFF_SAMPLE_ENVS = frozenset({"local", "testing", "staging"})
 
 

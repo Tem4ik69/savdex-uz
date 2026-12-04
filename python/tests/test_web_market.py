@@ -181,7 +181,7 @@ def test_экраны_склада_и_пункта_знают_свои_вкла�
     assert д["status"] == 200
     assert страница(д["body"])["component"] == component
     assert страница(д["body"])["props"]["tab"] == tab
-    # Проверки идут с APP_ENV=testing — образец до адресов разрешён
+    # Тестовый сайт идёт с APP_ENV=local — образец до адресов разрешён
     assert страница(д["body"])["props"]["samples"] is True
     assert "noindex" in д["body"]
 

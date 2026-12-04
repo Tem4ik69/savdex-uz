@@ -1068,15 +1068,21 @@ def pickup_until(order: Mapping[str, Any]) -> datetime | None:
 
 def _until_text(ready: datetime) -> str:
     """
-    Срок «заберите до» для уведомления: «30.11 15:00» по времени Ташкента —
-    понятно на любом языке. С часами, а не только днём: expire_unclaimed
-    закрывает заказ ровно через market_unclaimed_days после прихода, и
-    «до 30.11» вечером 30.11 уже обмануло бы покупателя.
+    Срок «заберите до» для уведомления: день по Ташкенту, «30.11» — понятно
+    на любом языке. Дня достаточно: expire_unclaimed идёт раз в сутки в
+    00:30 (savdex/schedule.py, market_unclaimed_orders) и закрывает заказы,
+    срок которых уже прошёл, — заказ со сроком 30.11 15:00 ждёт до 01.12
+    00:30, весь день 30.11. Срок между 00:00 и 00:30 задача закроет в ту же
+    ночь — для него последний день предыдущий, отсюда минус полчаса.
     """
     moment = ready if ready.tzinfo else ready.replace(tzinfo=UTC)
-    until = moment + timedelta(days=unclaimed_days())
+    until = moment + timedelta(days=unclaimed_days()) - _UNCLAIMED_RUN
 
-    return until.astimezone(ZoneInfo("Asia/Tashkent")).strftime("%d.%m %H:%M")
+    return until.astimezone(ZoneInfo("Asia/Tashkent")).strftime("%d.%m")
+
+
+#: Во сколько ночью идёт market_unclaimed_orders (savdex/schedule.py)
+_UNCLAIMED_RUN = timedelta(minutes=30)
 
 
 def _stamp(value: Any) -> str:  # noqa: ANN401
