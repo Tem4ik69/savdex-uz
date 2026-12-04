@@ -14,6 +14,8 @@ docs/marketplace.md): каталог, товар, корзина, избранн
 
 from __future__ import annotations
 
+import os
+
 from django.http import HttpRequest, HttpResponse
 
 from savdex.web import fallback, inertia
@@ -65,6 +67,18 @@ _WAREHOUSE_TABS = (
     "writeoffs",
 )
 _POINT_TABS = ("issue", "batches", "unclaimed", "cash")
+
+#: Где экраны склада, пункта и «Вывоз» продавца могут показать образец,
+#: пока адреса на сервере нет (resources/js/market/staff/data.ts). Свой
+#: список, а не market_open(): маркетплейс откроют и на боевом, а образец
+#: там не нужен никогда — сотрудник выдал бы настоящий заказ по коду из
+#: образца. Опечатка или пустой APP_ENV образец не включают.
+STAFF_SAMPLE_ENVS = frozenset({"local", "testing", "staging"})
+
+
+def staff_samples() -> bool:
+    """Разрешён ли на этом сервере образец на экранах сотрудников и продавца."""
+    return os.environ.get("APP_ENV", "local").strip().lower() in STAFF_SAMPLE_ENVS
 
 
 def _seo(ctx: Context, title: str) -> Seo:
@@ -139,7 +153,7 @@ def seller(request: HttpRequest) -> HttpResponse:
         request,
         "market/Seller",
         "seller",
-        {"tab": tab if tab in _SELLER_TABS else _SELLER_TABS[0]},
+        {"tab": tab if tab in _SELLER_TABS else _SELLER_TABS[0], "samples": staff_samples()},
     )
 
 
@@ -151,14 +165,24 @@ def _tab(request: HttpRequest, tabs: tuple[str, ...]) -> str:
 
 def warehouse_screen(request: HttpRequest) -> HttpResponse:
     """
-    Экран сотрудника склада (планшет). Страница открывается всем вошедшим:
-    свой склад и права проверяет сервер в каждом запросе
-    /market/api/warehouse/… — чужому он отвечает 403, и экран говорит, что
-    доступа нет.
+    Экран сотрудника склада (планшет). Сама страница данных не несёт и
+    открывается любому: гостя экран отправляет на вход, а роль и свой склад
+    сервер проверяет в каждом запросе /market/api/warehouse/… — чужому он
+    отвечает 403, и экран говорит, что доступа нет.
     """
-    return _page(request, "market/Warehouse", "warehouse", {"tab": _tab(request, _WAREHOUSE_TABS)})
+    return _page(
+        request,
+        "market/Warehouse",
+        "warehouse",
+        {"tab": _tab(request, _WAREHOUSE_TABS), "samples": staff_samples()},
+    )
 
 
 def point_screen(request: HttpRequest) -> HttpResponse:
     """Экран сотрудника пункта выдачи (телефон); права — как у склада, на сервере."""
-    return _page(request, "market/Point", "point", {"tab": _tab(request, _POINT_TABS)})
+    return _page(
+        request,
+        "market/Point",
+        "point",
+        {"tab": _tab(request, _POINT_TABS), "samples": staff_samples()},
+    )

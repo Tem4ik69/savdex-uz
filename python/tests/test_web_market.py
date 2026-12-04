@@ -181,4 +181,26 @@ def test_экраны_склада_и_пункта_знают_свои_вкла�
     assert д["status"] == 200
     assert страница(д["body"])["component"] == component
     assert страница(д["body"])["props"]["tab"] == tab
+    # Проверки идут с APP_ENV=testing — образец до адресов разрешён
+    assert страница(д["body"])["props"]["samples"] is True
     assert "noindex" in д["body"]
+
+
+@pytest.mark.parametrize(
+    ("env", "allowed"),
+    [
+        ("local", True),
+        ("testing", True),
+        (" Staging ", True),
+        ("production", False),
+        ("", False),
+        ("prod", False),
+    ],
+)
+def test_образец_экранов_сотрудников_не_на_боевом(monkeypatch, env, allowed):
+    # Образец выдачи по коду на боевом — риск отдать настоящий заказ
+    from savdex.web import market
+
+    monkeypatch.setenv("APP_ENV", env)
+
+    assert market.staff_samples() is allowed

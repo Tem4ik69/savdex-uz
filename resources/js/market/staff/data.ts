@@ -1,12 +1,24 @@
+import { usePage } from '@inertiajs/react';
 import { useCallback, useState } from 'react';
 import { api, ApiError, useApi } from '@/market/api';
 import { notify } from '@/market/store';
 
 /**
+ * Можно ли показывать образец: сервер разрешает его пропсом samples только
+ * на local, testing и staging (savdex/web/market.py, STAFF_SAMPLE_ENVS). На
+ * боевом образца нет никогда: 404 там — ошибка, а не «адреса ещё нет»,
+ * иначе сотрудник выдал бы настоящий заказ по коду из образца.
+ */
+export function useSamplesAllowed(): boolean {
+    return usePage<{ samples?: boolean }>().props.samples === true;
+}
+
+/**
  * Данные экранов склада и пункта выдачи: настоящий адрес, а пока сервер
  * отвечает на него 404 (адреса ещё нет — контракт в staff/contract.ts) —
- * образец того же вида с пометкой sample. Кнопки в образце меняют только
- * копию в браузере: так экран можно пройти целиком до сервера.
+ * образец того же вида с пометкой sample, только там, где его разрешил
+ * сервер (useSamplesAllowed). Кнопки в образце меняют только копию в
+ * браузере: так экран можно пройти целиком до сервера.
  */
 export interface StaffData<T> {
     data: T | null;
@@ -23,8 +35,9 @@ export interface StaffData<T> {
 
 export function useStaffData<T>(path: string | null, sample: () => T): StaffData<T> {
     const loaded = useApi<T>(path);
+    const samplesAllowed = useSamplesAllowed();
     const [local, setLocal] = useState<{ path: string | null; data: T } | null>(null);
-    const isSample = loaded.status === 404;
+    const isSample = samplesAllowed && loaded.status === 404;
     const data = isSample ? (local?.path === path ? local.data : sample()) : loaded.data;
     const reload = loaded.reload;
 

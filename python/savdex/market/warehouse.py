@@ -1067,11 +1067,16 @@ def pickup_until(order: Mapping[str, Any]) -> datetime | None:
 
 
 def _until_text(ready: datetime) -> str:
-    """Срок «заберите до» для уведомления: «30.11» по времени Ташкента — понятно на любом языке."""
+    """
+    Срок «заберите до» для уведомления: «30.11 15:00» по времени Ташкента —
+    понятно на любом языке. С часами, а не только днём: expire_unclaimed
+    закрывает заказ ровно через market_unclaimed_days после прихода, и
+    «до 30.11» вечером 30.11 уже обмануло бы покупателя.
+    """
     moment = ready if ready.tzinfo else ready.replace(tzinfo=UTC)
     until = moment + timedelta(days=unclaimed_days())
 
-    return until.astimezone(ZoneInfo("Asia/Tashkent")).strftime("%d.%m")
+    return until.astimezone(ZoneInfo("Asia/Tashkent")).strftime("%d.%m %H:%M")
 
 
 def _stamp(value: Any) -> str:  # noqa: ANN401

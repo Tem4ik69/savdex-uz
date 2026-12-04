@@ -6,7 +6,7 @@ import { sum } from '@/market/format';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
 import type { PointOrder } from '@/market/staff/contract';
-import { staffAction } from '@/market/staff/data';
+import { staffAction, useSamplesAllowed } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { notify } from '@/market/store';
 import { ptIssueText } from '@/market/text/pt-issue';
@@ -90,6 +90,7 @@ export function Issue() {
     const [order, setOrder] = useState<PointOrder | null>(null);
     /** Адреса ещё нет: ищем и выдаём по образцу */
     const [sample, setSample] = useState(false);
+    const samplesAllowed = useSamplesAllowed();
     const [samples, setSamples] = useState<PointOrder[]>(sampleOrders);
     const [code, setCode] = useState('');
     const [codeError, setCodeError] = useState<string | null>(null);
@@ -152,8 +153,9 @@ export function Issue() {
                 // Адрес есть, заказа нет (или он чужого пункта)
                 setSample(false);
                 setNotFound(true);
-            } else if (failure.status === 404) {
-                // 404 без JSON — адреса ещё нет: ищем в образце
+            } else if (failure.status === 404 && samplesAllowed) {
+                // 404 без JSON — адреса ещё нет: ищем в образце (только
+                // там, где образец разрешён; на боевом — ошибка ниже)
                 const found = samples.find((o) => o.number === clean) ?? null;
 
                 setSample(true);

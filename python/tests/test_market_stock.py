@@ -103,11 +103,10 @@ def test_заберите_до(monkeypatch):
     assert warehouse.pickup_until(заказ) == пришёл + timedelta(days=warehouse.unclaimed_days())
     assert warehouse.pickup_until({**заказ, "status": orders.ISSUED}) is None
     assert warehouse.pickup_until({**заказ, "ready_at": None}) is None
-    # В уведомлении — день по Ташкенту: 23.11 20:00 UTC — уже 24.11 там
-    поздно = datetime(2026, 11, 23, 20, 0, 0)
-    assert warehouse._until_text(поздно) == (
-        поздно + timedelta(days=warehouse.unclaimed_days(), hours=5)
-    ).strftime("%d.%m")
+    # В уведомлении — день и час по Ташкенту (UTC+5): 23.11 20:00 UTC плюс
+    # 7 дней — 30.11 20:00 UTC, а там уже 01.12 01:00
+    assert warehouse._until_text(datetime(2026, 11, 23, 20, 0, 0)) == "01.12 01:00"
+    assert warehouse._until_text(datetime(2026, 11, 23, 10, 0, 0)) == "30.11 15:00"
 
 
 def test_ручные_движения_до_базы():
