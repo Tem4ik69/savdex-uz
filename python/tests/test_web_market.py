@@ -162,3 +162,45 @@ def test_заказ_получает_номер_заглавными(сайт):
 )
 def test_заголовок_страницы_на_русском_или_узбекском(сайт, path, title):
     assert title in открыть(сайт, path)["body"]
+
+
+@pytest.mark.parametrize(
+    ("path", "component", "tab"),
+    [
+        ("/market/warehouse", "market/Warehouse", "supplies"),
+        ("/market/warehouse?tab=picking", "market/Warehouse", "picking"),
+        ("/market/warehouse?tab=nope", "market/Warehouse", "supplies"),
+        ("/uz/market/point", "market/Point", "issue"),
+        ("/market/point?tab=cash", "market/Point", "cash"),
+        ("/market/seller?tab=removals", "market/Seller", "removals"),
+    ],
+)
+def test_экраны_склада_и_пункта_знают_свои_вкладки(сайт, path, component, tab):
+    д = открыть(сайт, path)
+
+    assert д["status"] == 200
+    assert страница(д["body"])["component"] == component
+    assert страница(д["body"])["props"]["tab"] == tab
+    # Тестовый сайт идёт с APP_ENV=local — образец до адресов разрешён
+    assert страница(д["body"])["props"]["samples"] is True
+    assert "noindex" in д["body"]
+
+
+@pytest.mark.parametrize(
+    ("env", "allowed"),
+    [
+        ("local", True),
+        ("testing", True),
+        (" Staging ", True),
+        ("production", False),
+        ("", False),
+        ("prod", False),
+    ],
+)
+def test_образец_экранов_сотрудников_не_на_боевом(monkeypatch, env, allowed):
+    # Образец выдачи по коду на боевом — риск отдать настоящий заказ
+    from savdex.web import market
+
+    monkeypatch.setenv("APP_ENV", env)
+
+    assert market.staff_samples() is allowed
