@@ -15,7 +15,7 @@ from typing import Any
 from django.http import HttpRequest, HttpResponse
 from django.urls import URLPattern, re_path
 
-from savdex.market import api, oneid
+from savdex.market import api, oneid, staff_api
 from savdex.market.payments import click, payme, uzum
 
 _P = r"^(?:(?:uz|en|zh|tr)/)?market/api/"
@@ -67,6 +67,74 @@ urlpatterns = [
         api.my_supply_cancel,
         name="market.api.me.supply.cancel",
     ),
+    # Экраны склада и пункта выдачи (savdex/market/staff_api.py)
+    *[
+        re_path(_P + pattern, view, name=f"market.api.staff.{name}")
+        for pattern, view, name in (
+            (r"warehouse/me$", staff_api.warehouse_me, "warehouse.me"),
+            (r"warehouse/supplies$", staff_api.warehouse_supplies, "warehouse.supplies"),
+            (
+                rf"warehouse/supplies/(?P<number>{_NUMBER})/receive$",
+                staff_api.warehouse_supply_receive,
+                "warehouse.supply.receive",
+            ),
+            (
+                rf"warehouse/supplies/(?P<number>{_NUMBER})/reject$",
+                staff_api.warehouse_supply_reject,
+                "warehouse.supply.reject",
+            ),
+            (r"warehouse/stock$", staff_api.warehouse_stock, "warehouse.stock"),
+            (r"warehouse/picking$", staff_api.warehouse_picking, "warehouse.picking"),
+            (
+                rf"warehouse/picking/(?P<number>{_NUMBER})/start$",
+                staff_api.warehouse_picking_start,
+                "warehouse.picking.start",
+            ),
+            (
+                r"warehouse/shipments/ready$",
+                staff_api.warehouse_shipments_ready,
+                "warehouse.shipments.ready",
+            ),
+            (r"warehouse/shipments$", staff_api.warehouse_shipments, "warehouse.shipments"),
+            (
+                r"warehouse/shipments/create$",
+                staff_api.warehouse_shipment_create,
+                "warehouse.shipments.create",
+            ),
+            (
+                rf"warehouse/shipments/(?P<number>{_NUMBER})/send$",
+                staff_api.warehouse_shipment_send,
+                "warehouse.shipment.send",
+            ),
+            (r"warehouse/returns$", staff_api.warehouse_returns, "warehouse.returns"),
+            (
+                rf"warehouse/returns/(?P<number>{_NUMBER})/receive$",
+                staff_api.warehouse_return_receive,
+                "warehouse.return.receive",
+            ),
+            (r"point/me$", staff_api.point_me, "point.me"),
+            (r"point/batches$", staff_api.point_batches, "point.batches"),
+            (
+                rf"point/batches/(?P<number>{_NUMBER})/accept$",
+                staff_api.point_batch_accept,
+                "point.batch.accept",
+            ),
+            (rf"point/orders/(?P<number>{_NUMBER})$", staff_api.point_order, "point.order"),
+            (
+                rf"point/orders/(?P<number>{_NUMBER})/issue$",
+                staff_api.point_order_issue,
+                "point.order.issue",
+            ),
+            (
+                rf"point/orders/(?P<number>{_NUMBER})/refuse$",
+                staff_api.point_order_refuse,
+                "point.order.refuse",
+            ),
+            (r"point/unclaimed$", staff_api.point_unclaimed, "point.unclaimed"),
+            (r"point/returns/create$", staff_api.point_returns_create, "point.returns.create"),
+            (r"point/cash$", staff_api.point_cash, "point.cash"),
+        )
+    ],
     re_path(_P + r"me/requisites$", api.my_requisites, name="market.api.me.requisites"),
     re_path(_P + r"me/seller$", api.seller_state, name="market.api.me.seller"),
     re_path(_P + r"me/seller/apply$", api.seller_apply, name="market.api.me.seller.apply"),

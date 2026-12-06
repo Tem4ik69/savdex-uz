@@ -45,7 +45,7 @@ import hashlib
 import hmac
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -813,12 +813,19 @@ def _candidates(warehouse_id: int, point_id: int, direction: str) -> list[int]:
 
 
 def shipment_create(
-    warehouse_id: int, point_id: int, direction: str, *, actor_user_id: int
+    warehouse_id: int,
+    point_id: int,
+    direction: str,
+    *,
+    actor_user_id: int,
+    only: Collection[int] | None = None,
 ) -> tuple[int, str, int]:
     """
     Новая отгрузка со всеми заказами, которые сейчас можно отправить
-    (_candidates). Нечего отправлять — WarehouseError. Возвращает (id,
-    номер, сколько заказов).
+    (_candidates); ``only`` — только эти заказы (возвратная партия из
+    выбранных в пункте): хоть один нельзя отправить — WarehouseError.
+    Нечего отправлять — WarehouseError. Возвращает (id, номер, сколько
+    заказов).
     """
     if direction not in DIRECTIONS:
         raise WarehouseError("Неизвестное направление отгрузки.")
@@ -832,6 +839,12 @@ def shipment_create(
             raise WarehouseError("Такого склада нет.")
 
         found = _candidates(warehouse_id, point_id, direction)
+
+        if only is not None:
+            if not only or set(only) - set(found):
+                raise WarehouseError("Эти заказы сейчас нельзя отправить — обновите список.")
+
+            found = [order_id for order_id in found if order_id in set(only)]
 
         if not found:
             raise WarehouseError(
@@ -966,13 +979,21 @@ def shipment_ship(shipment_id: int, *, actor_user_id: int) -> int:
     return moved
 
 
-def shipment_deliver(shipment_id: int, *, actor_user_id: int) -> int:
+def shipment_deliver(
+    shipment_id: int, *, actor_user_id: int, problems: Mapping[int, str] | None = None
+) -> int:
     """
     Отгрузку приняли на месте. В пункт: заказы «в пути» → «можно забрать»,
     время прихода, код выдачи, уведомление покупателю. На склад — пометка
     в истории заказа. Возвращает, сколько заказов принято.
+
+    ``problems`` — заказы, которые пункт отметил «проблема» (не пришёл,
+    повреждён; ТЗ «Склад маркетплейса», раздел 6): заказ → пометка. Они
+    остаются «в пути» с пометкой в истории — решает администратор.
+    Заказ не из этой отгрузки — WarehouseError.
     """
     ready: list[int] = []
+    problems = dict(problems or {})
 
     with transaction.atomic():
         shipment = _shipment(shipment_id)
@@ -984,8 +1005,24 @@ def shipment_deliver(shipment_id: int, *, actor_user_id: int) -> int:
         ):
             raise WarehouseError("Отгрузка не в пути — обновите страницу.")
 
-        for order in shipment_orders(shipment_id):
+        inside = shipment_orders(shipment_id)
+
+        if set(problems) - {int(order["id"]) for order in inside}:
+            raise WarehouseError("Проблемный заказ — не из этой партии.")
+
+        for order in inside:
             order_id = int(order["id"])
+
+            if order_id in problems:
+                orders.note(
+                    order_id,
+                    f"отгрузка {shipment['number']}: проблема при приёмке — "
+                    f"{problems[order_id] or 'без пометки'}"[:500],
+                    actor="staff",
+                    actor_user_id=actor_user_id,
+                )
+
+                continue
 
             if shipment["direction"] == "to_warehouse":
                 orders.note(
@@ -1099,7 +1136,7 @@ def _stamp(value: Any) -> str:  # noqa: ANN401
 _DIGITS = re.compile(r"\D")
 
 
-def issue(order_id: int, code: str, *, actor_user_id: int) -> str:
+def issue(order_id: int, code: str, *, actor_user_id: int, ip: str | None = None) -> str:
     """
     Выдать заказ по коду. Возвращает: ``issued`` — выдан; ``wrong`` — код
     неверный (попытка засчитана); ``locked`` — ввод по заказу закрыт после
@@ -1107,14 +1144,20 @@ def issue(order_id: int, code: str, *, actor_user_id: int) -> str:
     кодов за час; ``changed`` — заказ уже не ждёт выдачи. Неверная попытка
     записывается и тогда, когда выдачи нет. Остатка не хватило —
     orders.WriteOffError (всё откатано).
+
+    Каждая неудача (wrong, locked, staff_limit) — строка журнала действий
+    «pickup_code_failed» в той же транзакции (без самого кода): по этим
+    строкам считается и предел сотрудника — в базе, а не в кэше, поэтому
+    он работает на любом сервере (docs/marketplace.md, «Права», п. 4).
     """
     entered = _DIGITS.sub("", code or "")[: CODE_DIGITS + 2]
-    staff_key = f"market-pickup-code|{actor_user_id}"
-
-    if _staff_throttled(staff_key):
-        return "staff_limit"
 
     with transaction.atomic():
+        if _staff_wrong_count(actor_user_id) >= STAFF_WRONG_PER_HOUR:
+            _journal_failure(order_id, actor_user_id, "staff_limit", ip)
+
+            return "staff_limit"
+
         order = one(
             "select id, status, ready_at, pickup_code_hash, pickup_code_attempts, "
             "pickup_code_locked_until > %s as locked from market_orders where id = %s for update",
@@ -1125,10 +1168,11 @@ def issue(order_id: int, code: str, *, actor_user_id: int) -> str:
             return "changed"
 
         if order["locked"]:
+            _journal_failure(order_id, actor_user_id, "locked", ip)
+
             return "locked"
 
         if not hmac.compare_digest(_code_hash(order_id, entered), str(order["pickup_code_hash"])):
-            _staff_missed(staff_key)
             attempts = int(order["pickup_code_attempts"]) + 1
 
             if attempts >= CODE_ATTEMPTS:
@@ -1142,6 +1186,7 @@ def issue(order_id: int, code: str, *, actor_user_id: int) -> str:
                     [until, order_id],
                 )
                 log.warning("market.pickup.locked order=%s by=%s", order_id, actor_user_id)
+                _journal_failure(order_id, actor_user_id, "locked", ip)
 
                 return "locked"
 
@@ -1149,6 +1194,7 @@ def issue(order_id: int, code: str, *, actor_user_id: int) -> str:
                 "update market_orders set pickup_code_attempts = %s where id = %s",
                 [attempts, order_id],
             )
+            _journal_failure(order_id, actor_user_id, "wrong", ip)
 
             return "wrong"
 
@@ -1196,23 +1242,52 @@ def unlock_code(order_id: int, *, actor_user_id: int) -> bool:
     return done
 
 
-def _staff_throttled(key: str) -> bool:
-    """У сотрудника пункта предел неверных кодов за час исчерпан (кэш площадки)."""
-    from savdex import laravel_cache
-    from savdex.web import throttle
+def _staff_wrong_count(actor_user_id: int) -> int:
+    """Неудачных вводов кода у сотрудника за последний час — по журналу действий."""
+    since = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    found = one(
+        "select count(*) as n from admin_actions where user_id = %s "
+        "and action = 'pickup_code_failed' and created_at >= %s",
+        [actor_user_id, since],
+    )
 
-    return laravel_cache.is_file_store() and throttle.too_many(key, STAFF_WRONG_PER_HOUR)
-
-
-def _staff_missed(key: str) -> None:
-    from savdex import laravel_cache
-    from savdex.web import throttle
-
-    if laravel_cache.is_file_store():
-        throttle.hit(key, 3600)
+    return int(found["n"]) if found else 0
 
 
-def refuse(order_id: int, *, actor_user_id: int) -> str | None:
+def _journal_failure(order_id: int, actor_user_id: int, result: str, ip: str | None) -> None:
+    """
+    Строка журнала о неудачном вводе кода — прямо в транзакции попытки (а не
+    через audit.record, который сбой записи проглатывает): по ней считается
+    предел сотрудника. Самого кода в строке нет.
+    """
+    from savdex.guards import allowed_writes
+
+    who = one(
+        "select u.name, u.admin_role, o.number from users u, market_orders o "
+        "where u.id = %s and o.id = %s",
+        [actor_user_id, order_id],
+    )
+
+    with allowed_writes("admin_actions"):
+        write(
+            "insert into admin_actions (user_id, user_name, user_role, action, section, "
+            "subject_type, subject_id, subject_label, note, ip, created_at) "
+            "values (%s, %s, %s, 'pickup_code_failed', 'market_pickup', %s, %s, %s, %s, %s, %s)",
+            [
+                actor_user_id,
+                str(who["name"] if who else "—")[:120],
+                who["admin_role"] if who else None,
+                "Savdex\\Market\\Order",
+                order_id,
+                who["number"] if who else None,
+                result,
+                ip,
+                now(),
+            ],
+        )
+
+
+def refuse(order_id: int, *, actor_user_id: int, reason: str | None = None) -> str | None:
     """
     Покупатель отказался от заказа в пункте (целиком — частичной выдачи нет,
     ТЗ «Склад маркетплейса», раздел 7): картой — к возврату денег, при
@@ -1233,7 +1308,11 @@ def refuse(order_id: int, *, actor_user_id: int) -> str | None:
         target = orders.REFUND_PENDING if order["paid_at"] is not None else orders.CANCELLED
 
         if not orders._close(
-            order, target, actor="staff", actor_user_id=actor_user_id, note="отказ при получении"
+            order,
+            target,
+            actor="staff",
+            actor_user_id=actor_user_id,
+            note=f"отказ при получении: {reason}"[:500] if reason else "отказ при получении",
         ):
             return None
 
