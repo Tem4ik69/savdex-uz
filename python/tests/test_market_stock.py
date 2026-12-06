@@ -140,7 +140,7 @@ def test_нет_товара_под_заказ_понятный_отказ(monke
 
     monkeypatch.setattr(warehouse_admin, "_admin_of", lambda request: SimpleNamespace(id=1))
     monkeypatch.setattr(warehouse_admin.warehouse, "issue", нехватка)
-    запрос: Any = SimpleNamespace(POST={"code": "123456"})
+    запрос: Any = SimpleNamespace(POST={"code": "123456"}, META={})
 
     with pytest.raises(warehouse.WarehouseError, match="нет товара"):
         раздел.act(запрос, SimpleNamespace(pk=1, number="ABCDEFGH23"), "issue")
