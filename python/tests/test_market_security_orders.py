@@ -28,6 +28,7 @@ test_market_staff_api.py:
 from __future__ import annotations
 
 import inspect
+import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -405,8 +406,12 @@ def test_пауза_по_заказу_30_минут_для_всех_сотруд
     assert _статус(number) == "ready"
 
     # Кода нет ни в журнале действий, ни в истории заказа, ни в списке заказов
-    assert код not in str(sql("select note, changes from admin_actions"))
-    assert код not in str(sql("select note from market_order_events where order_id = %s", [pk]))
+    # Код — шесть цифр: ищем отдельным числом, не частью суммы или id
+    без_кода = re.compile(rf"(?<!\d){код}(?!\d)")
+    assert not без_кода.search(str(sql("select note, changes from admin_actions")))
+    assert not без_кода.search(
+        str(sql("select note from market_order_events where order_id = %s", [pk]))
+    )
     assert "pickupCode" not in _get_as(сайт, f"{API}orders", покупатель)["body"]
 
     # Пауза прошла — верный код проходит
