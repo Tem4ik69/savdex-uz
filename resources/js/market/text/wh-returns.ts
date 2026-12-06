@@ -9,6 +9,7 @@ const ru = {
     },
     from: (name: string) => `Из пункта: ${name}`,
     sentAt: (at: string) => `Отправлена ${at}`,
+    receivedAt: (at: string) => `Принята ${at}`,
     ordersCount: (n: number) => `Заказов: ${n}`,
     good: 'Годен',
     defect: 'Брак',
@@ -18,6 +19,8 @@ const ru = {
     confirmShort: (n: number) => `Не хватает ${n} шт. — всё равно принять? Недостачу разберёт администратор.`,
     totals: (good: number, defect: number) => `Годных ${good} · брак ${defect}`,
     hint: 'Годный товар вернётся в остаток и снова пойдёт в продажу. Брак останется на складе, пока продавец его не вывезет.',
+    /** Сервер пока принимает возврат целиком годным (брак — 422) */
+    wholeGood: 'Пока возврат принимается целиком годным: брак и недостачу отметить ещё нельзя — сообщите администратору, он спишет.',
 };
 
 const uz: typeof ru = {
@@ -30,6 +33,7 @@ const uz: typeof ru = {
     },
     from: (name) => `Punktdan: ${name}`,
     sentAt: (at) => `Jo‘natildi: ${at}`,
+    receivedAt: (at) => `Qabul qilindi: ${at}`,
     ordersCount: (n) => `Buyurtmalar: ${n}`,
     good: 'Yaroqli',
     defect: 'Nuqsonli',
@@ -39,6 +43,7 @@ const uz: typeof ru = {
     confirmShort: (n) => `${n} dona yetishmaydi — baribir qabul qilinsinmi? Kamomadni administrator ko‘rib chiqadi.`,
     totals: (good, defect) => `Yaroqli ${good} · nuqsonli ${defect}`,
     hint: 'Yaroqli mahsulot qoldiqqa qaytadi va yana sotuvga chiqadi. Nuqsonli mahsulot sotuvchi olib ketguncha omborda qoladi.',
+    wholeGood: 'Hozircha qaytarish to‘liq yaroqli sifatida qabul qilinadi: nuqson va kamomadni hali belgilab bo‘lmaydi — administratorga xabar bering, u hisobdan chiqaradi.',
 };
 
 export const returnsText = { ru, uz };

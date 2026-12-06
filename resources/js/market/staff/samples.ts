@@ -9,13 +9,13 @@ import type { PointMe, WarehouseMe } from '@/market/staff/contract';
 export const sampleWarehouseMe = (): WarehouseMe => ({
     warehouse: { code: 'bts-tashkent', name: 'Склад BTS, Ташкент', address: 'Сергелийский район, ул. Янги Сергели, 15' },
     staff: { name: 'Сотрудник склада' },
-    counts: { receiving: 2, picking: 3, shipments: 1, returns: 1, removals: 1 },
+    counts: { supplies: 2, picking: 3, shipments: 0, returns: 1 },
 });
 
 export const samplePointMe = (): PointMe => ({
     point: { code: 'demo-chilanzar', name: 'BTS Чиланзар', address: 'Чиланзарский район, ул. Бунёдкор, 12', hours: 'Пн–Сб 9:00–20:00' },
     staff: { name: 'Сотрудник пункта' },
-    counts: { batches: 1, unclaimed: 2 },
+    counts: { batches: 1, issue: 3, unclaimed: 3 },
 });
 
 /** Момент «сейчас минус часы» — образцы не стареют. */

@@ -30,10 +30,12 @@ export default function MarketWarehouse({ tab }: { tab: WarehouseTab }) {
     const W = lang(warehouseText);
     const { auth } = usePage<SharedProps>().props;
     const me = useStaffData<WarehouseMe>(auth.user ? 'warehouse/me' : null, sampleWarehouseMe);
+    // Цифры на вкладках — только у тех, что сервер считает (staff/contract.ts)
+    const counts: Partial<Record<WarehouseTab, number>> = me.data?.counts ?? {};
     const blocked = !auth.user || (me.status !== null && !me.loading);
     const tabs: StaffTab[] = blocked
         ? []
-        : TABS.map((key) => ({ key, label: W.tabs[key], href: routes.marketWarehouse(key), count: me.data?.counts[key] }));
+        : TABS.map((key) => ({ key, label: W.tabs[key], href: routes.marketWarehouse(key), count: counts[key] }));
 
     return (
         <StaffLayout kind="warehouse" title={`${L.warehouseTitle} · SavdEx Market`} place={me.data?.warehouse ?? null} staff={me.data?.staff.name ?? null} tabs={tabs} tab={tab}>

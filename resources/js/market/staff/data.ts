@@ -67,11 +67,22 @@ export function useStaffData<T>(path: string | null, sample: () => T): StaffData
     };
 }
 
+/** Что ещё сделать при отказе сервера (staffAction). */
+export interface StaffActionOptions {
+    /**
+     * Текст вместо общего «не получилось», когда адреса на сервере ещё нет
+     * (404 без JSON-сообщения): например, «шаг „собрано“ появится позже».
+     */
+    missing?: string;
+    /** Отказ сервера целиком — например, перечитать заказ после 409 */
+    failed?: (error: ApiError) => void;
+}
+
 /**
  * Действие сотрудника: POST на сервер; в образце — ничего не отправляем,
  * только сообщение (экран сам правит образец через patch). Возвращает ответ
- * сервера, 'sample' — в образце, null — отказ (сообщение уже показано,
- * ошибки полей — в errors).
+ * сервера — {message, <изменённый объект>} (staff/contract.ts), 'sample' —
+ * в образце, null — отказ (сообщение уже показано, ошибки полей — в errors).
  */
 export async function staffAction<R = { message?: string }>(
     path: string,
@@ -79,6 +90,7 @@ export async function staffAction<R = { message?: string }>(
     sample: boolean,
     sampleMessage: string,
     errors?: (fields: Record<string, string[]>) => void,
+    options: StaffActionOptions = {},
 ): Promise<R | 'sample' | null> {
     if (sample) {
         notify(sampleMessage);
@@ -94,8 +106,12 @@ export async function staffAction<R = { message?: string }>(
         return result;
     } catch (failure) {
         if (failure instanceof ApiError) {
+            // 404 без сообщения — адреса нет (страница ошибки), а не «номер не найден»
+            const missing = failure.status === 404 && typeof failure.data.message !== 'string' ? options.missing : undefined;
+
             errors?.(failure.errors);
-            notify(failure.message, true);
+            notify(missing ?? failure.message, true);
+            options.failed?.(failure);
         }
 
         return null;

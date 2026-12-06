@@ -5,20 +5,15 @@ import { api, ApiError } from '@/market/api';
 import { sum } from '@/market/format';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { PointOrder } from '@/market/staff/contract';
+import type { IssueAnswer, PointOrder, StaffAnswer } from '@/market/staff/contract';
 import { staffAction, useSamplesAllowed } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { notify } from '@/market/store';
 import { ptIssueText } from '@/market/text/pt-issue';
 import { staffText } from '@/market/text/staff';
 
-/** Ответ на ввод кода (staff/contract.ts). */
-interface IssueResult {
-    result: 'issued' | 'wrong' | 'locked';
-    attemptsLeft: number;
-    lockedUntil: string | null;
-    message?: string;
-}
+/** Итог ввода кода: ответ сервера (IssueAnswer) или его расчёт в образце. */
+type IssueResult = Pick<IssueAnswer, 'result' | 'attemptsLeft' | 'lockedUntil'> & { message?: string; order?: PointOrder };
 
 /** Верный код в образце — один на все заказы, написан в подсказке. */
 const SAMPLE_CODE = '123456';
@@ -29,36 +24,39 @@ const SAMPLE_LOCK_MINUTES = 30;
 /** Номер с наклейки: как в адресе заказа — 8–16 латинских букв и цифр. */
 const NUMBER = /^[0-9A-Z]{8,16}$/;
 
-/** Статусы, при которых выдавать уже нечего: сервер всё равно откажет, но кнопку не показываем. */
-const FINAL = new Set(['issued', 'refused', 'cancelled', 'returned', 'expired']);
-
 const sampleOrders = (): PointOrder[] => [
     {
         number: 'K7M2PX9QAD',
         status: { code: 'ready', text: 'Можно забрать' },
-        places: 2,
+        places: null,
         toPay: 1_290_000,
         until: hoursAgo(-24 * 5),
         lockedUntil: null,
         attemptsLeft: 5,
+        canIssue: true,
+        canRefuse: true,
     },
     {
         number: 'R4TW8HN3EB',
         status: { code: 'ready', text: 'Можно забрать' },
-        places: 1,
+        places: null,
         toPay: null,
         until: hoursAgo(-24 * 2),
         lockedUntil: null,
         attemptsLeft: 5,
+        canIssue: true,
+        canRefuse: true,
     },
     {
         number: 'Z9CF6VJ2LM',
         status: { code: 'ready', text: 'Можно забрать' },
-        places: 3,
+        places: null,
         toPay: 456_000,
         until: hoursAgo(-24 * 6),
         lockedUntil: hoursAgo(-0.4),
         attemptsLeft: 0,
+        canIssue: false,
+        canRefuse: true,
     },
 ];
 
@@ -77,8 +75,10 @@ type Done = { kind: 'issued'; order: PointOrder } | { kind: 'refused'; order: Po
  * «Выдан». Имени и телефона покупателя экран не получает (решение 23.11).
  * Отказ при получении — только от всего заказа (решение 23.11, №4).
  *
- * Пока на сервере нет адреса point/orders/<номер> — образец: заказы и их
- * попытки живут в этой вкладке, верный код — 123456.
+ * Что можно сделать с заказом, решает сервер: canIssue (код), canRefuse
+ * (отказ). Где адреса point/orders/<номер> нет (404 без сообщения) и образец
+ * разрешён — образец: заказы и их попытки живут в этой вкладке, верный код —
+ * 123456.
  */
 export function Issue() {
     const L = lang(ptIssueText);
@@ -99,6 +99,8 @@ export function Issue() {
     const [reason, setReason] = useState('');
     const [reasonError, setReasonError] = useState<string | null>(null);
     const [done, setDone] = useState<Done | null>(null);
+    /** staff_limit: сервер закрыл ввод кодов этому сотруднику — его текст */
+    const [staffLimit, setStaffLimit] = useState<string | null>(null);
 
     function reset() {
         setNumber('');
@@ -111,6 +113,7 @@ export function Issue() {
         setReason('');
         setReasonError(null);
         setDone(null);
+        setStaffLimit(null);
     }
 
     /** Заказ поменялся: на экране и, в образце, в списке образцов. */
@@ -142,10 +145,10 @@ export function Issue() {
         setSearching(true);
 
         try {
-            const found = await api<PointOrder>(`point/orders/${clean}`, { loginRedirect: false });
+            const found = await api<{ order: PointOrder }>(`point/orders/${clean}`, { loginRedirect: false });
 
             setSample(false);
-            setOrder(found);
+            setOrder(found.order);
         } catch (failure) {
             if (!(failure instanceof ApiError)) return;
 
@@ -169,6 +172,31 @@ export function Issue() {
         }
     }
 
+    /** Перечитать заказ с сервера: после 409 (уже не ждёт выдачи) и после паузы. */
+    async function refresh(current: PointOrder) {
+        if (sample) {
+            const next = samples.find((o) => o.number === current.number) ?? current;
+            const open = !isLocked(next);
+
+            update({ ...next, lockedUntil: open ? null : next.lockedUntil, attemptsLeft: open && next.lockedUntil ? 5 : next.attemptsLeft, canIssue: next.canRefuse && open }, true);
+
+            return;
+        }
+
+        try {
+            const found = await api<{ order: PointOrder }>(`point/orders/${current.number}`, { loginRedirect: false });
+
+            setOrder(found.order);
+        } catch (failure) {
+            if (failure instanceof ApiError && failure.status === 404) {
+                setOrder(null);
+                setNotFound(true);
+            } else if (failure instanceof ApiError) {
+                notify(failure.message, true);
+            }
+        }
+    }
+
     async function issue(event: FormEvent) {
         event.preventDefault();
 
@@ -183,9 +211,12 @@ export function Issue() {
         setCodeError(null);
         setBusy(true);
 
-        const response = await staffAction<IssueResult>(`point/orders/${order.number}/issue`, { code }, sample, S.sampleDone, (fields) =>
-            setCodeError(fields.code?.[0] ?? null),
-        );
+        // Неудача кода — тоже 200 (result); 409 — заказ уже не ждёт выдачи: перечитать
+        const response = await staffAction<IssueAnswer>(`point/orders/${order.number}/issue`, { code }, sample, S.sampleDone, (fields) => setCodeError(fields.code?.[0] ?? null), {
+            failed: (failure) => {
+                if (failure.status === 409) void refresh(order);
+            },
+        });
 
         setBusy(false);
 
@@ -194,16 +225,26 @@ export function Issue() {
         const result: IssueResult = response === 'sample' ? sampleIssue(order, code) : response;
 
         if (result.result === 'issued') {
-            const issued: PointOrder = { ...order, status: { code: 'issued', text: L.issued }, attemptsLeft: result.attemptsLeft, lockedUntil: null };
+            const issued: PointOrder = result.order ?? { ...order, status: { code: 'issued', text: L.issued }, attemptsLeft: result.attemptsLeft, lockedUntil: null, canIssue: false, canRefuse: false };
 
             update(issued, sample);
+            // На экране «Выдан» — сумма и места, какими их видел сотрудник до выдачи
             setDone({ kind: 'issued', order });
 
             return;
         }
 
-        update({ ...order, attemptsLeft: result.attemptsLeft, lockedUntil: result.lockedUntil }, sample);
         setCode('');
+
+        if (result.result === 'staff_limit') {
+            // Закрыто сотруднику, а не заказу: заказ не меняется, текст — с сервера
+            setStaffLimit(result.message ?? L.staffLimit);
+            setCodeError(null);
+
+            return;
+        }
+
+        update(result.order ?? { ...order, attemptsLeft: result.attemptsLeft, lockedUntil: result.lockedUntil, canIssue: result.result === 'wrong' }, sample);
         setCodeError(result.result === 'wrong' ? L.wrong(result.attemptsLeft) : null);
     }
 
@@ -214,6 +255,7 @@ export function Issue() {
 
         const text = reason.trim();
 
+        // Сервер: не короче 3 знаков (warehouse.MIN_REASON), иначе 422 с текстом у поля
         if (!text) {
             setReasonError(S.reasonRequired);
 
@@ -223,13 +265,24 @@ export function Issue() {
         setReasonError(null);
         setBusy(true);
 
-        const response = await staffAction(`point/orders/${order.number}/refuse`, { reason: text }, sample, S.sampleDone, (fields) => setReasonError(fields.reason?.[0] ?? null));
+        const response = await staffAction<StaffAnswer<'order', PointOrder>>(
+            `point/orders/${order.number}/refuse`,
+            { reason: text },
+            sample,
+            S.sampleDone,
+            (fields) => setReasonError(fields.reason?.[0] ?? null),
+            {
+                failed: (failure) => {
+                    if (failure.status === 409) void refresh(order);
+                },
+            },
+        );
 
         setBusy(false);
 
         if (response === null) return;
 
-        update({ ...order, status: { code: 'refused', text: L.refuse } }, sample);
+        update(response !== 'sample' ? response.order : { ...order, status: { code: 'cancelled', text: L.refused }, toPay: null, until: null, canIssue: false, canRefuse: false }, sample);
         setDone({ kind: 'refused', order });
     }
 
@@ -247,6 +300,8 @@ export function Issue() {
         return { result: 'locked', attemptsLeft: 0, lockedUntil: new Date(Date.now() + SAMPLE_LOCK_MINUTES * 60_000).toISOString() };
     }
 
+    const placesText = (places: number | null): string => (places === null ? L.issuedAll : L.issuedText(L.places(places)));
+
     if (done) {
         const refused = done.kind === 'refused';
 
@@ -261,7 +316,7 @@ export function Issue() {
                 ) : (
                     <>
                         {done.order.toPay !== null && <p className="mk-pt-done__cash">{L.collectCash(sum(done.order.toPay))}</p>}
-                        <p>{L.issuedText(L.places(done.order.places))}</p>
+                        <p>{placesText(done.order.places)}</p>
                     </>
                 )}
                 <button type="button" className="mk-btn mk-btn--big mk-btn--block" onClick={reset} autoFocus>
@@ -271,8 +326,10 @@ export function Issue() {
         );
     }
 
+    // Что можно — решает сервер (canIssue, canRefuse); пауза кода — ещё и по часам
     const locked = order !== null && isLocked(order);
-    const issuable = order !== null && !FINAL.has(order.status.code);
+    const issuable = order !== null && order.canRefuse;
+    const canEnter = order !== null && order.canIssue && !locked && staffLimit === null;
 
     return (
         <div className="mk-pt">
@@ -338,18 +395,32 @@ export function Issue() {
                         <p className="mk-pt-order__paid">{L.paidCard}</p>
                     )}
 
-                    {!issuable && <p className="mk-pt-alert">{L.notIssuable(order.status.text)}</p>}
+                    {!issuable && !order.canIssue && <p className="mk-pt-alert">{L.notIssuable(order.status.text)}</p>}
 
-                    {issuable && locked && order.lockedUntil && (
+                    {issuable && staffLimit !== null && (
+                        <div className="mk-pt-alert" role="alert">
+                            <b>
+                                <Lock size={18} aria-hidden /> {L.staffLimit}
+                            </b>
+                            <span>{staffLimit}</span>
+                        </div>
+                    )}
+
+                    {issuable && staffLimit === null && !order.canIssue && order.lockedUntil && (
                         <div className="mk-pt-alert" role="alert">
                             <b>
                                 <Lock size={18} aria-hidden /> {L.locked(clock(order.lockedUntil))}
                             </b>
                             <span>{L.lockedText}</span>
+                            {!locked && (
+                                <button type="button" className="mk-pt-link" onClick={() => void refresh(order)}>
+                                    {L.checkAgain}
+                                </button>
+                            )}
                         </div>
                     )}
 
-                    {issuable && !locked && !refusing && (
+                    {canEnter && !refusing && (
                         <form className="mk-pt-step" onSubmit={(e) => void issue(e)} noValidate>
                             <label className="mk-pt-big mk-pt-big--code">
                                 <span>{L.codeLabel}</span>

@@ -608,7 +608,7 @@ BTS дольше срока (раздел «Сверка» выше); сверк
 | GET `me/supplies/<номер>` | своя поставка; чужая — 404 |
 | POST `me/supplies/<номер>/submit` · `…/cancel` | отправить черновик · отменить до приёмки; иначе — 409 |
 
-## Экраны склада и пункта — контракт (предложение)
+## Экраны склада и пункта — контракт
 
 Экраны сотрудников — `/market/warehouse` (склад, планшет) и
 `/market/point` (пункт выдачи, телефон), вкладки — `?tab=…`. Сама
@@ -624,27 +624,28 @@ BTS дольше срока (раздел «Сверка» выше); сверк
 (`STAFF_SAMPLE_ENVS` в `savdex/web/market.py`); на боевом 404 — ошибка,
 образца нет никогда: иначе адрес, который ещё не выложен, отправил бы
 сотрудника выдавать настоящий заказ по коду из образца. Типы
-ответов и тела запросов — `resources/js/market/staff/contract.ts`;
-предложение Максуда, Шерзод может поправить — экраны подстроятся.
+ответов и тела запросов — `resources/js/market/staff/contract.ts`:
+сначала предложение Максуда, теперь — по ответам сервера
+(`staff_api.py`); образцы экранов — того же вида.
 
 | Адрес (`/market/api/…`) | Что |
 |---|---|
-| GET `warehouse/me` | `{warehouse, staff, counts}` — свой склад и цифры на вкладках |
-| GET `warehouse/supplies?status=` | поставки на склад: продавец, строки (`itemId`, заявлено, принято, брак) |
-| POST `warehouse/supplies/<номер>/receive` `{items: [{itemId, accepted, defect}]}` · `…/reject` `{reason}` | приёмка по факту · отказ с причиной |
-| GET `warehouse/stock?q=` | остатки: на полке, в резерве, брак, ячейка, продавец |
-| GET `warehouse/picking` · POST `warehouse/picking/<номер>/start` · `…/done` `{places}` | сборка заказов целиком |
-| GET `warehouse/shipments/ready` · `warehouse/shipments` · POST `warehouse/shipments/create` `{pickupPoint}` · `…/<номер>/send` | партии склад → пункт |
-| GET `warehouse/returns` · POST `warehouse/returns/<номер>/receive` `{items: [{order, variantId, good, defect}]}` | возвратные партии из пунктов |
-| GET `warehouse/removals` · POST `…/<номер>/ready` · `…/<номер>/done` | вывоз продавцам |
-| GET `warehouse/writeoffs` · POST `warehouse/writeoffs/create` `{variantId, quantity, reason}` | заявки на списание; подтверждает администратор |
-| GET `point/me` | `{point, staff, counts}` |
-| GET `point/batches` · POST `point/batches/<номер>/accept` `{problems: [{order, note}]}` | принять партию; проблемные заказы — с пометкой |
-| GET `point/orders/<номер>` | заказ по номеру с наклейки: места, к оплате (только «при получении»), срок, пауза кода; без имени и телефона |
-| POST `point/orders/<номер>/issue` `{code}` → `{result: issued\|wrong\|locked, attemptsLeft, lockedUntil}` · `…/refuse` `{reason}` | выдача по номеру и коду; отказ при получении — целиком |
-| GET `point/unclaimed` · POST `point/returns/create` `{orders}` | невостребованные и отказы → возвратная партия |
+| GET `warehouse/me` | `{warehouse, staff, counts: {supplies, picking, shipments, returns}}` — свой склад и цифры на вкладках |
+| GET `warehouse/supplies?status=` | `{supplies}` — поставки на склад: продавец, строки (`itemId`, заявлено, принято, брак), `rejectReason` у отказанных |
+| POST `warehouse/supplies/<номер>/receive` `{items: [{itemId, accepted, defect}]}` · `…/reject` `{reason}` | приёмка по факту · отказ с причиной (не короче 10 знаков); ответ — `{message, supply}` |
+| GET `warehouse/stock?q=` | `{stock}` — остатки: на полке, в резерве, брак (пока 0), ячейка (пока `null`), продавец |
+| GET `warehouse/picking` · POST `warehouse/picking/<номер>/start` · `…/done` `{places}` | `{orders}` — сборка заказов целиком; `start` → `{message, order}`; `done` — **ещё нет** (404): экран говорит, что партию можно сформировать из «собирается» |
+| GET `warehouse/shipments/ready` · `warehouse/shipments` · POST `warehouse/shipments/create` `{pickupPoint}` · `…/<номер>/send` | `{points}` · `{shipments}` — партии склад → пункт (с `warehouse` — откуда); действия → `{message, shipment}` |
+| GET `warehouse/returns` · POST `warehouse/returns/<номер>/receive` `{items: [{order, variantId, good, defect}]}` | `{returns}` — возвратные партии из пунктов (`receivedAt`); приём → `{message, batch}`, пока целиком годным: `defect > 0` — 422 |
+| GET `warehouse/removals` · POST `…/<номер>/ready` · `…/<номер>/done` | вывоз продавцам — **ещё нет** (404, образец) |
+| GET `warehouse/writeoffs` · POST `warehouse/writeoffs/create` `{variantId, quantity, reason}` | заявки на списание; подтверждает администратор — **ещё нет** (404, образец) |
+| GET `point/me` | `{point, staff, counts: {batches, issue, unclaimed}}` |
+| GET `point/batches` · POST `point/batches/<номер>/accept` `{problems: [{order, note}]}` | `{batches}` (с `warehouse` — откуда) — принять партию; проблемные заказы — с пометкой; ответ — `{message, batch}` |
+| GET `point/orders/<номер>` | `{order}` — заказ по номеру с наклейки: места (пока `null`), к оплате (только «при получении»), срок, пауза кода, `canIssue`, `canRefuse`; без имени и телефона; нет или чужой — 404 `{message}` |
+| POST `point/orders/<номер>/issue` `{code}` → 200 `{result: issued\|wrong\|locked\|staff_limit, attemptsLeft, lockedUntil, message, order}` · `…/refuse` `{reason}` → `{message, order}` | выдача по номеру и коду (уже не ждёт выдачи — 409); отказ при получении — целиком, причина обязательна |
+| GET `point/unclaimed` · POST `point/returns/create` `{orders}` | `{orders}` — невостребованные и отказы → возвратная партия (`201 {message, batch}`) |
 | GET `point/cash?date=` | наличные за день: заказы, суммы, итог |
-| GET `me/removals` · `me/removals/available` · POST `me/removals/create` `{warehouse, items: [{variantId, kind, quantity}]}` · `…/<номер>/cancel` | продавец: «Вывоз» годного и брака |
+| GET `me/removals` · `me/removals/available` · POST `me/removals/create` `{warehouse, items: [{variantId, kind, quantity}]}` · `…/<номер>/cancel` | продавец: «Вывоз» годного и брака — **ещё нет** (404, образец) |
 
 **Сделано** (`python/savdex/market/staff_api.py`, проверки —
 `python/tests/test_market_staff_api.py`): `warehouse/me`, `supplies`,
