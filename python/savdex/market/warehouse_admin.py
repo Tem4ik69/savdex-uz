@@ -1279,7 +1279,10 @@ class PointOrderAdmin(_Actions):
 
         try:
             result = warehouse.issue(
-                obj.pk, request.POST.get("code") or "", actor_user_id=_admin_of(request).id
+                obj.pk,
+                request.POST.get("code") or "",
+                actor_user_id=_admin_of(request).id,
+                ip=audit.client_ip(request),
             )
         except orders.WriteOffError as error:
             raise warehouse.WarehouseError(
@@ -1300,12 +1303,8 @@ class PointOrderAdmin(_Actions):
             return f"Заказ {obj.number} выдан."
 
         # Неверная попытка должна остаться записанной: сообщение — не
-        # исключением (оно откатило бы транзакцию act_view). Каждая
-        # неудачная попытка — строка журнала действий (без самого кода)
-        if result in ("wrong", "locked", "staff_limit"):
-            _record(
-                request, "market_pickup", "pickup_code_failed", "Order", obj.pk, obj.number, result
-            )
+        # исключением (оно откатило бы транзакцию act_view). Строку журнала
+        # о неудаче пишет сам warehouse.issue — в транзакции попытки
 
         if result == "wrong":
             self.message_user(request, "Код неверный — проверьте с покупателем.", messages.ERROR)
