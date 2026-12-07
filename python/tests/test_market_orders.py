@@ -325,6 +325,8 @@ def _до_выдачи(pk: int, сотрудник: int, *, выдать: bool =
         "o = one('select status, pickup_point_id from market_orders where id = %s', [pk])\n"
         "if o['status'] in ('paid', 'cash_on_pickup'):\n"
         "    assert orders.advance(pk, o['status'], actor_user_id=uid)\n"
+        "if o['status'] in ('paid', 'cash_on_pickup', 'assembling'):\n"
+        "    assert orders.assemble(pk, 1, actor_user_id=uid)\n"
         "w = one(\"select id from market_warehouses where code = 'test-sklad'\")['id']\n"
         "sid, _, _ = warehouse.shipment_create(w, o['pickup_point_id'], 'to_point', "
         "actor_user_id=uid)\n"
@@ -941,7 +943,8 @@ def test_сотрудник_ведёт_заказ_до_выдачи(сайт, м
     _до_выдачи(pk, администратор)
     цепочка = [
         ("cash_on_pickup", "assembling"),
-        ("assembling", "in_transit"),
+        ("assembling", "assembled"),
+        ("assembled", "in_transit"),
         ("in_transit", "ready"),
         ("ready", "issued"),
     ]

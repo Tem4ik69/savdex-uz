@@ -360,10 +360,14 @@ def test_поставка_приёмка_и_отказ(сайт, место):
     assert "принята: 11 шт." in принято["body"]
     assert _остатки(мой["вариант"]) == (11, 0, 11)
     assert sql(
-        "select kind, quantity, actor_user_id from market_stock_movements "
-        "where supply_item_id = %s",
+        "select kind, grade, quantity, actor_user_id from market_stock_movements "
+        "where supply_item_id = %s order by id",
         [строка],
-    ) == [("receipt", 11, место["кладовщик"])]
+    ) == [("receipt", "good", 11, место["кладовщик"]), ("receipt", "defect", 2, место["кладовщик"])]
+    # Брак — отдельным остатком, к продаже не идёт
+    assert sql(
+        "select quantity from market_warehouse_defects where variant_id = %s", [мой["вариант"]]
+    ) == [(2,)]
     assert журнал("received")["subject_label"] == number
     # Второй раз — «уже недоступно», остаток тот же
     повтор = _действие(
@@ -415,10 +419,6 @@ def test_поставка_приёмка_и_отказ(сайт, место):
         мой["продавец"], "toys", "Робот-2", f"robot-2-{второй.lower()}", price=ЦЕНА, stock=0
     )
     правка = f"/market/api/me/supplies/{второй}"
-    убрать = _post(
-        сайт, правка, мой["владелец"], {"items": [{"variantId": другой_вариант, "quantity": 2}]}
-    )
-    assert убрать["status"] == 422 and "items" in _json(убрать)["errors"]
     изменена = _post(
         сайт,
         правка,
@@ -436,6 +436,12 @@ def test_поставка_приёмка_и_отказ(сайт, место):
         (мой["вариант"], 4),
         (другой_вариант, 2),
     ]
+    # Строку, которой нет в списке, правка до приёмки удаляет (схема, этап 2б)
+    убрана = _post(
+        сайт, правка, мой["владелец"], {"items": [{"variantId": другой_вариант, "quantity": 2}]}
+    )
+    assert убрана["status"] == 200, убрана["body"]
+    assert [i["variantId"] for i in _json(убрана)["supply"]["items"]] == [другой_вариант]
     assert _post(сайт, f"/market/api/me/supplies/{второй}/submit", мой["владелец"])["status"] == 200
     [(второй_pk,)] = sql("select id from market_supplies where number = %s", [второй])
     коротко = _действие(
@@ -495,6 +501,28 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
         ),
     )
     assert в_сборку["status"] == 302 and _статус(number) == "assembling"
+    # «Собирается» в партию не идёт — только «собран» с числом мест
+    _, рано = django(
+        место["кладовщик"],
+        (
+            "post",
+            "/py/admin/market/shipment/add/",
+            {"warehouse": str(место["склад"]), "pickup_point": str(место["пункт"])},
+        ),
+    )
+    assert рано["status"] == 200 and "Отправлять нечего" in рано["body"]
+    _, собран = django(
+        место["кладовщик"],
+        (
+            "post",
+            f"/py/admin/market/order/{pk}/decide/",
+            {"decision": "assemble:assembling:assembled", "note": "2 коробки"},
+        ),
+    )
+    assert собран["status"] == 302 and _статус(number) == "assembled"
+    assert sql("select places, assembled_by from market_orders where id = %s", [pk]) == [
+        (2, место["кладовщик"])
+    ]
 
     _, создана = django(
         место["кладовщик"],
@@ -647,6 +675,7 @@ def test_отменённый_в_сборке_не_уезжает(сайт, ме
             _python(
                 "from savdex.market import orders\n"
                 f"print(orders.advance({заказ}, 'cash_on_pickup', "
+                f"actor_user_id={место['кладовщик']}) and orders.assemble({заказ}, 1, "
                 f"actor_user_id={место['кладовщик']}))"
             )
             == "True"
@@ -793,37 +822,71 @@ def test_списание_и_инвентаризация(сайт, место):
 
         return dict(ответ)
 
-    # Одна штука — под заказом: списать можно не больше трёх
-    много = движение(место["кладовщик"], "return_to_seller", 4, "продавец забрал всё")
+    # Руками — только инвентаризация и «в брак»; списание и вывоз — заявкой
+    for вид in ("writeoff", "return_to_seller"):
+        руками = движение(место["кладовщик"], вид, 1, "разбили при выгрузке")
+        assert руками["status"] == 200 and _остатки(вариант) == (4, 1, 4)
+
+    # Одна штука — под заказом: в брак — не больше трёх
+    много = движение(место["кладовщик"], "to_defect", 4, "помяли при выгрузке")
     assert много["status"] == 200 and "Столько не списать" in много["body"]
-    без_причины = движение(место["кладовщик"], "return_to_seller", 1, " ")
+    без_причины = движение(место["кладовщик"], "adjust", 1, " ")
     assert без_причины["status"] == 200
     # Чужой склад сотруднику не выбрать
-    чужой = движение(место["чужой_кладовщик"], "return_to_seller", 1, "продавец забрал")
+    чужой = движение(место["чужой_кладовщик"], "adjust", 1, "нашли при пересчёте")
     assert чужой["status"] == 200 and _остатки(вариант) == (4, 1, 4)
 
-    # Списание — только администратор (решение 23.11, №7): у склада его нет
-    сам = движение(место["кладовщик"], "writeoff", 1, "разбили при выгрузке")
-    assert сам["status"] == 200 and _остатки(вариант) == (4, 1, 4)
-    assert движение(место["админ"], "writeoff", 1, "разбили при выгрузке")["status"] == 302
-    assert (
-        движение(место["кладовщик"], "return_to_seller", 1, "продавец забрал образец")["status"]
-        == 302
-    )
     assert движение(место["кладовщик"], "adjust", 3, "нашли при пересчёте")["status"] == 302
     assert движение(место["кладовщик"], "adjust", -2, "недостача при пересчёте")["status"] == 302
-    assert _остатки(вариант) == (3, 1, 3)
+    assert движение(место["кладовщик"], "to_defect", 1, "помяли при выгрузке")["status"] == 302
+    assert _остатки(вариант) == (4, 1, 4)
     assert sql(
-        "select kind, quantity, reason from market_stock_movements where variant_id = %s "
+        "select quantity from market_warehouse_defects where variant_id = %s", [вариант]
+    ) == [(1,)]
+
+    # Списание — заявкой: склад подаёт, администратор (не автор) подтверждает
+    _, подана = django(
+        место["кладовщик"],
+        (
+            "post",
+            "/py/admin/market/writeoff/add/",
+            {
+                "warehouse": str(место["склад"]),
+                "variant_number": str(вариант),
+                "grade_choice": "defect",
+                "amount": "1",
+                "why": "брак: разбит корпус",
+            },
+        ),
+    )
+    assert подана["status"] == 302, подана["body"][:2000]
+    [(заявка,)] = sql("select id from market_writeoffs where variant_id = %s", [вариант])
+    карточка_заявки = f"/py/admin/market/writeoff/{заявка}/"
+    # Автор сам не подтверждает — ни кнопкой, ни в обход
+    assert "уже недоступно" in _действие(место["кладовщик"], карточка_заявки, do="approve")["body"]
+    assert sql("select status from market_writeoffs where id = %s", [заявка]) == [("requested",)]
+    _, страница = django(место["админ"], ("get", карточка_заявки + "change/", None))
+    assert "Подтвердить списание" in страница["body"]
+    assert "списано" in _действие(место["админ"], карточка_заявки, do="approve")["body"]
+    assert sql("select status, decided_by from market_writeoffs where id = %s", [заявка]) == [
+        ("approved", место["админ"])
+    ]
+    # Брак списан, годное не тронуто
+    assert sql(
+        "select quantity from market_warehouse_defects where variant_id = %s", [вариант]
+    ) == [(0,)]
+    assert _остатки(вариант) == (4, 1, 4)
+    assert sql(
+        "select kind, grade, quantity, reason from market_stock_movements where variant_id = %s "
         "and kind <> 'receipt' order by id",
         [вариант],
     ) == [
-        ("writeoff", -1, "разбили при выгрузке"),
-        ("return_to_seller", -1, "продавец забрал образец"),
-        ("adjust", 3, "нашли при пересчёте"),
-        ("adjust", -2, "недостача при пересчёте"),
+        ("adjust", "good", 3, "нашли при пересчёте"),
+        ("adjust", "good", -2, "недостача при пересчёте"),
+        ("to_defect", "defect", 1, "помяли при выгрузке"),
+        ("writeoff", "defect", -1, None),
     ]
-    assert журнал("created")["section"] == "market_stock"
+    assert журнал("approved")["subject_type"] == "Savdex\\Market\\Writeoff"
     _склады_сходятся()
 
     # В карточке товара остаток — только смотреть: POST его не меняет

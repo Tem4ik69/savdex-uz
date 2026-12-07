@@ -67,7 +67,13 @@ def test_у_суперадмина_нет_групп_из_одного_пунк�
     assert "Ticket" in меню["CRM"] and меню["CRM"][-1] == "Stage"
     assert меню["Модерация"].index("Complaint") > меню["Модерация"].index("CompanyDocument")
     assert меню["Система"][:2] == ["User", "StaffMember"]
-    assert меню["Склад маркетплейса"] == ["Supply", "Shipment", "StockMovement"]
+    assert меню["Склад маркетплейса"] == [
+        "Supply",
+        "Shipment",
+        "StockMovement",
+        "Writeoff",
+        "Removal",
+    ]
     assert меню["Пункт выдачи"] == ["PointOrder", "PointShipment"]
     assert меню["Касса маркетплейса"] == [
         "SellerBalance",
@@ -128,7 +134,7 @@ def test_касса_и_склад_маркетплейса():
     # Пункты выдачи и склады — только смотреть (правка — market_orders.edit)
     assert _меню("warehouse") == {
         "Маркетплейс": ["Order", "PickupPoint", "Warehouse"],
-        "Склад маркетплейса": ["Supply", "Shipment", "StockMovement"],
+        "Склад маркетплейса": ["Supply", "Shipment", "StockMovement", "Writeoff", "Removal"],
     }
     assert _меню("pickup_point") == {"Пункт выдачи": ["PointOrder", "PointShipment"]}
 

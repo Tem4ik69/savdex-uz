@@ -51,11 +51,13 @@ from savdex.market.models import (
     PickupPoint,
     PointOrder,
     PointShipment,
+    Removal,
     Seller,
     Shipment,
     StockMovement,
     Supply,
     Warehouse,
+    Writeoff,
 )
 
 _TEMPLATE = "admin/market/warehouse_change_form.html"
@@ -955,7 +957,11 @@ class PointShipmentAdmin(_ShipmentBase):
 
 
 class MovementForm(forms.ModelForm):  # type: ignore[type-arg]
-    """Ручное движение: списание, вывоз продавцу, инвентаризация — с причиной."""
+    """
+    Ручное движение — инвентаризация и перевод годного в брак, с причиной.
+    Списание и вывоз продавцу — заявками (разделы «Заявки на списание» и
+    «Вывоз продавцам»): списание подтверждает второй человек.
+    """
 
     variant_number = forms.IntegerField(
         label="вариант №", min_value=1, help_text="Номер варианта — в карточке склада и товара."
@@ -966,8 +972,8 @@ class MovementForm(forms.ModelForm):  # type: ignore[type-arg]
     )
     amount = forms.IntegerField(
         label="штук",
-        help_text="Списание и вывоз — сколько штук ушло (положительным числом); "
-        "инвентаризация — на сколько поправить: «-2» — недостача, «3» — излишек.",
+        help_text="Инвентаризация — на сколько поправить: «-2» — недостача, «3» — излишек; "
+        "в брак — сколько штук (положительным числом).",
     )
     why = forms.CharField(label="причина", max_length=500, widget=forms.Textarea(attrs={"rows": 2}))
 
@@ -979,12 +985,6 @@ class MovementForm(forms.ModelForm):  # type: ignore[type-arg]
         super().__init__(*args, **kwargs)
         self.place = place
         stores = Warehouse.objects.all()
-
-        # Списание — только администратор (подтверждает второй человек)
-        if not place.everything:
-            kind: Any = self.fields["manual_kind"]
-            kind.choices = [c for c in kind.choices if c[0] != "writeoff"]
-            kind.help_text = "Списание — через администратора маркетплейса."
 
         if not place.everything:
             stores = stores.filter(pk__in=place.warehouses)
@@ -1004,7 +1004,7 @@ class MovementForm(forms.ModelForm):  # type: ignore[type-arg]
             raise forms.ValidationError("Напишите причину движения.")
 
         if amount == 0 or (kind != "adjust" and amount < 0):
-            raise forms.ValidationError("Штук — не ноль; списание и вывоз — положительным числом.")
+            raise forms.ValidationError("Штук — не ноль; в брак — положительным числом.")
 
         delta = amount if kind == "adjust" else -amount
         found = one(
@@ -1098,7 +1098,6 @@ class StockMovementAdmin(SavdexModelAdmin):
             int(data["amount"]),
             data["why"],
             actor_user_id=_admin_of(request).id,
-            confirmed=form.place.everything,
         )
         _record(
             request,
@@ -1159,6 +1158,404 @@ class StockMovementAdmin(SavdexModelAdmin):
     @admin.display(description="кто")
     def actor(self, obj: StockMovement) -> str:
         return _staff_name(obj.actor_user_id)
+
+
+# ── Заявки на списание (два человека) ───────────────────────────────
+
+_WRITEOFF_TONES = {
+    "requested": "warning",
+    "approved": "success",
+    "rejected": "danger",
+    "cancelled": "gray",
+}
+
+
+class WriteoffForm(forms.ModelForm):  # type: ignore[type-arg]
+    """Заявка на списание: склад, вариант, сорт, сколько и причина."""
+
+    variant_number = forms.IntegerField(
+        label="вариант №", min_value=1, help_text="Номер варианта — в карточке склада и товара."
+    )
+    grade_choice = forms.ChoiceField(label="сорт", choices=list(warehouse.GRADES.items()))
+    amount = forms.IntegerField(label="штук", min_value=1, max_value=warehouse.MAX_SUPPLY_QUANTITY)
+    why = forms.CharField(
+        label="причина",
+        max_length=1000,
+        widget=forms.Textarea(attrs={"rows": 2}),
+        help_text="Брак, порча, утеря — что случилось. Подтверждает администратор.",
+    )
+
+    class Meta:
+        model = Writeoff
+        fields = ("warehouse",)
+
+    def __init__(self, *args: Any, place: warehouse.Places, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        stores = Warehouse.objects.all()
+
+        if not place.everything:
+            stores = stores.filter(pk__in=place.warehouses)
+
+        self.fields["warehouse"].queryset = stores  # type: ignore[attr-defined]
+
+    def clean(self) -> dict[str, Any]:
+        """Заранее — то же, что проверит заявка: причина и столько есть на складе."""
+        data = super().clean() or {}
+        store, variant = data.get("warehouse"), data.get("variant_number")
+        grade, amount = data.get("grade_choice"), data.get("amount")
+
+        if store is None or variant is None or grade is None or amount is None:
+            return data
+
+        if len(str(data.get("why") or "").strip()) < warehouse.MIN_REASON:
+            raise forms.ValidationError("Напишите причину списания.")
+
+        free = warehouse._available(store.pk, int(variant), str(grade))
+
+        if amount > free:
+            raise forms.ValidationError(
+                f"Столько не списать: можно {free} шт. (годное — без отложенного под заказы)."
+            )
+
+        return data
+
+
+@register(Writeoff, section="market_stock")
+class WriteoffAdmin(_Actions):
+    """
+    Заявки на списание своих складов. Подаёт склад («Добавить»),
+    подтверждает или отказывает администратор маркетплейса — не автор (это
+    держит и база); подтверждение сразу списывает остаток. Автор может
+    отозвать заявку, пока её не решили.
+    """
+
+    laravel_model = "Savdex\\Market\\Writeoff"
+    title_list = "Заявки на списание"
+    title_add = "Заявка на списание"
+    title_change = "Заявка на списание"
+
+    list_display = (
+        "number",
+        "warehouse",
+        "item",
+        "grade_text",
+        "quantity",
+        "state",
+        "author",
+        "created",
+    )
+    list_filter = ("status", "grade", "warehouse")
+    search_fields = ("number", "product__title")
+    ordering = ("-created_at", "-id")
+    list_per_page = 50
+    list_select_related = ("warehouse", "product", "variant")
+
+    fields = (
+        "number",
+        "warehouse",
+        "item",
+        "grade_text",
+        "quantity",
+        "reason",
+        "state",
+        "author",
+        "decision",
+    )
+    readonly_fields = fields
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Writeoff]:
+        found: QuerySet[Writeoff] = super().get_queryset(request)
+        place = places(request)
+
+        return found if place.everything else found.filter(warehouse_id__in=place.warehouses)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return _admin_of(request).can(STOCK_ABILITY)
+
+    def get_form(
+        self,
+        request: HttpRequest,
+        obj: Any = None,  # noqa: ANN401
+        change: bool = False,
+        **kwargs: Any,
+    ) -> Any:  # noqa: ANN401
+        if obj is not None:
+            return super().get_form(request, obj, change, **kwargs)
+
+        place = places(request)
+
+        class Bound(WriteoffForm):
+            def __init__(self, *args: Any, **inner: Any) -> None:
+                super().__init__(*args, place=place, **inner)
+
+        return Bound
+
+    def get_fields(self, request: HttpRequest, obj: Any = None) -> Any:  # noqa: ANN401
+        if obj is not None:
+            return self.fields
+
+        return ("warehouse", "variant_number", "grade_choice", "amount", "why")
+
+    def get_readonly_fields(self, request: HttpRequest, obj: Any = None) -> Any:  # noqa: ANN401
+        return self.readonly_fields if obj is not None else ()
+
+    def save_model(self, request: HttpRequest, obj: Writeoff, form: Any, change: bool) -> None:  # noqa: ANN401
+        data = form.cleaned_data
+
+        try:
+            obj.pk, obj.number = warehouse.request_writeoff(
+                data["warehouse"].pk,
+                int(data["variant_number"]),
+                data["grade_choice"],
+                int(data["amount"]),
+                data["why"],
+                actor_user_id=_admin_of(request).id,
+            )
+        except warehouse.WarehouseError as error:
+            raise PermissionDenied(str(error)) from error
+
+        _record(
+            request, "market_stock", "created", "Writeoff", obj.pk, obj.number, data["why"][:500]
+        )
+
+    def save_related(
+        self,
+        request: HttpRequest,
+        form: Any,  # noqa: ANN401
+        formsets: list[Any],
+        change: bool,
+    ) -> None:
+        """Строка журнала — в save_model: заявку завела не Django."""
+        return None
+
+    def action_forms(self, request: HttpRequest, obj: Writeoff) -> list[dict[str, Any]]:
+        if obj.status != "requested":
+            return []
+
+        admin_ = _admin_of(request)
+        found: list[dict[str, Any]] = []
+
+        if admin_.can("market_orders.moderate") and admin_.id != obj.requested_by:
+            found += [
+                {
+                    "code": "approve",
+                    "title": "Подтвердить",
+                    "help": "Остаток спишется сразу, ровно на количество заявки.",
+                    "button": "Подтвердить списание",
+                    "fields": [],
+                },
+                {
+                    "code": "reject",
+                    "title": "Отказать",
+                    "help": "Причину увидит склад — не короче "
+                    f"{warehouse.MIN_REJECT_REASON} знаков.",
+                    "button": "Отказать",
+                    "fields": [{"name": "reason", "label": "Причина", "type": "textarea"}],
+                },
+            ]
+
+        if admin_.id == obj.requested_by:
+            found.append(
+                {
+                    "code": "cancel",
+                    "title": "Отозвать",
+                    "help": "Пока заявку не решили, её можно отозвать.",
+                    "button": "Отозвать заявку",
+                    "fields": [],
+                }
+            )
+
+        return found
+
+    def act(self, request: HttpRequest, obj: Writeoff, code: str) -> str | None:
+        actor = _admin_of(request).id
+
+        if code == "cancel":
+            warehouse.cancel_writeoff(obj.pk, actor_user_id=actor)
+            _record(request, "market_stock", "cancelled", "Writeoff", obj.pk, obj.number)
+
+            return f"Заявка {obj.number} отозвана."
+
+        reason = (request.POST.get("reason") or "").strip()
+        after = warehouse.decide_writeoff(
+            obj.pk, code == "approve", actor_user_id=actor, reject_reason=reason
+        )
+        _record(
+            request,
+            "market_stock",
+            "approved" if after == "approved" else "rejected",
+            "Writeoff",
+            obj.pk,
+            obj.number,
+            reason[:500] or None,
+        )
+
+        return f"Заявка {obj.number}: {warehouse.WRITEOFF_STATUSES[after].lower()}."
+
+    @admin.display(description="товар")
+    def item(self, obj: Writeoff) -> str:
+        return format_html(
+            "{} <small>({}, вариант №{})</small>",
+            obj.product.title,
+            _options(obj.variant.options),
+            obj.variant_id,
+        )
+
+    @admin.display(description="сорт", ordering="grade")
+    def grade_text(self, obj: Writeoff) -> str:
+        return warehouse.GRADES.get(obj.grade, obj.grade)
+
+    @admin.display(description="статус", ordering="status")
+    def state(self, obj: Writeoff) -> str:
+        return format_html(
+            "{}<br><small>{}</small>",
+            _badge(
+                warehouse.WRITEOFF_STATUSES.get(obj.status, obj.status),
+                _WRITEOFF_TONES.get(obj.status, "gray"),
+            ),
+            obj.reject_reason or "",
+        )
+
+    @admin.display(description="подал")
+    def author(self, obj: Writeoff) -> str:
+        return _staff_name(obj.requested_by)
+
+    @admin.display(description="подана", ordering="created_at")
+    def created(self, obj: Writeoff) -> str:
+        return _at(obj.created_at)
+
+    @admin.display(description="решение")
+    def decision(self, obj: Writeoff) -> str:
+        return f"{_at(obj.decided_at)} · {_staff_name(obj.decided_by)}" if obj.decided_by else "—"
+
+
+# ── Вывоз продавцам ─────────────────────────────────────────────────
+
+_REMOVAL_TONES = {"requested": "warning", "ready": "info", "done": "success", "cancelled": "gray"}
+
+
+@register(Removal, section="market_stock")
+class RemovalAdmin(_Actions):
+    """
+    Заявки продавцов на вывоз со своих складов: «собран» — товар уходит из
+    остатка (движение «вывоз продавцу» по каждой строке), «отдан» —
+    продавец забрал.
+    """
+
+    laravel_model = "Savdex\\Market\\Removal"
+    title_list = "Вывоз продавцам"
+    title_change = "Вывоз продавцу"
+
+    list_display = ("number", "warehouse", "seller_name", "state", "created")
+    list_filter = ("status", "warehouse")
+    search_fields = ("number",)
+    ordering = ("-created_at", "-id")
+    list_per_page = 50
+    list_select_related = ("warehouse",)
+
+    fields = ("number", "warehouse", "seller_name", "state", "note", "contents", "steps")
+    readonly_fields = fields
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Removal]:
+        found: QuerySet[Removal] = super().get_queryset(request)
+        place = places(request)
+
+        if not place.everything:
+            found = found.filter(warehouse_id__in=place.warehouses)
+
+        return found.annotate(
+            company_title=Subquery(
+                Seller.objects.filter(pk=OuterRef("seller_id"))
+                .annotate(t=_company_name())
+                .values("t")[:1]
+            )
+        )
+
+    def action_forms(self, request: HttpRequest, obj: Removal) -> list[dict[str, Any]]:
+        if obj.status == "requested":
+            return [
+                {
+                    "code": "ready",
+                    "title": "Собрать",
+                    "help": "Товар отложен для продавца и уходит из остатка.",
+                    "button": "Вывоз собран",
+                    "fields": [],
+                }
+            ]
+
+        if obj.status == "ready":
+            return [
+                {
+                    "code": "done",
+                    "title": "Отдать",
+                    "help": "Продавец забрал товар.",
+                    "button": "Вывоз отдан продавцу",
+                    "fields": [],
+                }
+            ]
+
+        return []
+
+    def act(self, request: HttpRequest, obj: Removal, code: str) -> str | None:
+        actor = _admin_of(request).id
+
+        if code == "ready":
+            warehouse.removal_ready(obj.pk, actor_user_id=actor)
+        else:
+            warehouse.removal_done(obj.pk, actor_user_id=actor)
+
+        _record(request, "market_stock", "status_changed", "Removal", obj.pk, obj.number, code)
+
+        status = warehouse.REMOVAL_STATUSES["ready" if code == "ready" else "done"]
+
+        return f"Вывоз {obj.number}: {status.lower()}."
+
+    @admin.display(description="продавец")
+    def seller_name(self, obj: Removal) -> str:
+        return format_html(
+            "{} <small>№{}</small>", getattr(obj, "company_title", "—"), obj.seller_id
+        )
+
+    @admin.display(description="статус", ordering="status")
+    def state(self, obj: Removal) -> str:
+        return _badge(
+            warehouse.REMOVAL_STATUSES.get(obj.status, obj.status),
+            _REMOVAL_TONES.get(obj.status, "gray"),
+        )
+
+    @admin.display(description="подан", ordering="created_at")
+    def created(self, obj: Removal) -> str:
+        return _at(obj.created_at)
+
+    @admin.display(description="состав")
+    def contents(self, obj: Removal) -> str:
+        return format_html_join(
+            "<br>",
+            "{} <small>({}, вариант №{})</small> — {}, {} шт.",
+            (
+                (
+                    line["title"],
+                    line["options"] or "без выбора",
+                    line["variantId"],
+                    warehouse.GRADES[line["kind"]].lower(),
+                    line["quantity"],
+                )
+                for removal in warehouse.removals("r.id = %s", [obj.pk])
+                for line in removal["items"]
+            ),
+        )
+
+    @admin.display(description="шаги")
+    def steps(self, obj: Removal) -> str:
+        return format_html(
+            "подан {} · собран {} ({}) · отдан {} ({}) · отменён {}",
+            _at(obj.created_at),
+            _at(obj.ready_at),
+            _staff_name(obj.ready_by),
+            _at(obj.done_at),
+            _staff_name(obj.done_by),
+            _at(obj.cancelled_at),
+        )
 
 
 # ── Пункт выдачи: заказы ────────────────────────────────────────────

@@ -153,7 +153,7 @@ def test_поставка_через_адреса(сайт, место):  # noqa
         "variantId": данные["вариант"],
         "quantity": 5,
         "reserved": 0,
-        "defect": 0,
+        "defect": 1,
         "cell": None,
     }.items() <= next(r for r in остатки["stock"] if r["variantId"] == данные["вариант"]).items()
     _склады_сходятся()
@@ -171,6 +171,30 @@ def test_путь_заказа_через_адреса(сайт, место):  #
         status, ответ = _post_json(сайт, f"warehouse/picking/{n}/start", место["кладовщик"])
         assert status == 200 and ответ["order"]["status"]["code"] == "assembling"
     assert _post_json(сайт, f"warehouse/picking/{number}/start", место["кладовщик"])[0] == 409
+
+    # «Собирается» в партию не идёт: сначала «собран» с числом мест
+    assert _get_json(сайт, "warehouse/shipments/ready", место["кладовщик"])[1]["points"] == []
+    status, ответ = _post_json(
+        сайт, f"warehouse/picking/{number}/done", место["кладовщик"], {"places": 0}
+    )
+    assert status == 422 and "places" in ответ["errors"]
+    for n, мест in ((number, 2), (второй_номер, 1)):
+        status, ответ = _post_json(
+            сайт, f"warehouse/picking/{n}/done", место["кладовщик"], {"places": мест}
+        )
+        assert status == 200 and ответ["order"]["status"]["code"] == "assembled", ответ
+        assert ответ["order"]["places"] == мест
+    # Чужой склад этих заказов в сборке не видит и не трогает
+    assert number not in [
+        o["number"]
+        for o in _get_json(сайт, "warehouse/picking", место["чужой_кладовщик"])[1]["orders"]
+    ]
+    assert (
+        _post_json(
+            сайт, f"warehouse/picking/{number}/done", место["чужой_кладовщик"], {"places": 1}
+        )[0]
+        == 404
+    )
 
     # Партия в пункт и отправка
     status, готово = _get_json(сайт, "warehouse/shipments/ready", место["кладовщик"])
@@ -211,7 +235,7 @@ def test_путь_заказа_через_адреса(сайт, место):  #
     assert status == 200, принята
     assert _статус(number) == "ready" and _статус(второй_номер) == "in_transit"
     проблемы = {o["number"]: o["problem"] for o in принята["batch"]["orders"]}
-    assert проблемы == {number: None, второй_номер: "проблема при приёмке"}
+    assert проблемы == {number: None, второй_номер: "коробка мокрая"}
     assert sql(
         "select count(*) from market_order_events where order_id = %s and note like %s",
         [второй, "%коробка мокрая%"],
@@ -222,7 +246,7 @@ def test_путь_заказа_через_адреса(сайт, место):  #
     assert status == 200
     вид = заказ["order"]
     assert вид["toPay"] == ЦЕНА * 2 and вид["canIssue"] and вид["attemptsLeft"] == 5
-    assert вид["until"] and вид["places"] is None
+    assert вид["until"] and вид["places"] == 2
     [(имя,)] = sql("select name from users where id = %s", [покупатель])
     код = _json(_get_as(сайт, f"/market/api/orders/{number}", покупатель))["order"]["pickupCode"]
     тело = str(заказ)
@@ -323,20 +347,197 @@ def test_отказ_и_возврат_на_склад(сайт, место):  # 
 
     status, список = _get_json(сайт, "warehouse/returns", место["кладовщик"])
     assert партия in [b["number"] for b in список["returns"]]
-    # Брак при возврате пока не учитывается — 422, партия не принята
+    # Брак больше позиции заказа — 422, партия не принята
     status, _ = _post_json(
+        сайт,
+        f"warehouse/returns/{партия}/receive",
+        место["кладовщик"],
+        {"items": [{"order": number, "variantId": данные["вариант"], "good": 0, "defect": 2}]},
+    )
+    assert status == 422
+    # Вернулся браком: годное −1, брак +1 (движение «в брак» по заказу)
+    status, принят = _post_json(
         сайт,
         f"warehouse/returns/{партия}/receive",
         место["кладовщик"],
         {"items": [{"order": number, "variantId": данные["вариант"], "good": 0, "defect": 1}]},
     )
-    assert status == 422
-    status, принят = _post_json(сайт, f"warehouse/returns/{партия}/receive", место["кладовщик"])
     assert status == 200 and принят["batch"]["status"]["code"] == "received"
+    assert принят["batch"]["orders"][0]["reason"] == "Отказ при получении"
+    assert sql(
+        "select returned_at is not null, pickup_outcome from market_orders where number = %s",
+        [number],
+    ) == [(True, "refused")]
     assert принят["batch"]["receivedAt"]
     # Возвращённый больше не висит в невостребованных пункта
     assert number not in [
         o["number"] for o in _get_json(сайт, "point/unclaimed", место["выдающий"])[1]["orders"]
     ]
-    assert _остатки(данные["вариант"]) == (3, 0, 3)
+    assert _остатки(данные["вариант"]) == (2, 0, 2)
+    assert sql(
+        "select quantity from market_warehouse_defects where variant_id = %s", [данные["вариант"]]
+    ) == [(1,)]
     _склады_сходятся()
+
+
+def test_тексты_на_узбекском(сайт, место):  # noqa: F811
+    """
+    Статусы и сообщения — на языке адреса: /uz/market/api/… — по-узбекски.
+    Язык запоминается за сотрудником, как на всём сайте, — в конце вернуть
+    русский, чтобы не мешать другим проверкам.
+    """
+    from savdex.market.common import t
+
+    русский = _get_as(сайт, "/market/api/point/orders/ZZZZZZZZZZ", место["выдающий"])
+    assert _json(русский)["message"] == "Заказ не найден в вашем пункте."
+
+    try:
+        ответ = _get_as(сайт, "/uz/market/api/point/orders/ZZZZZZZZZZ", место["выдающий"])
+        assert ответ["status"] == 404
+        assert _json(ответ)["message"] == "Buyurtma punktingizda topilmadi."
+
+        данные = _продавец_и_товар(stock=1)
+        _заказ(сайт, данные["вариант"])
+        сборка = _json(_get_as(сайт, "/uz/market/api/warehouse/picking", место["кладовщик"]))
+        assert сборка["orders"]
+
+        for o in сборка["orders"]:
+            assert o["status"]["text"] in {
+                t(f"order.status.{code}", "uz")
+                for code in ("paid", "cash_on_pickup", "assembling", "assembled")
+            }
+    finally:
+        sql(
+            "update users set locale = 'ru' where id = any(%s)",
+            [[место["выдающий"], место["кладовщик"]]],
+        )
+
+
+def test_заявка_на_списание_через_адрес(сайт, место):  # noqa: F811
+    данные = _продавец_и_товар(stock=3)
+    вариант = данные["вариант"]
+
+    status, ответ = _post_json(
+        сайт,
+        "warehouse/writeoffs/create",
+        место["кладовщик"],
+        {"variantId": вариант, "quantity": 9, "reason": "разбили"},
+    )
+    assert status == 409 and "Столько нет" in ответ["message"]
+    status, ответ = _post_json(
+        сайт,
+        "warehouse/writeoffs/create",
+        место["кладовщик"],
+        {"variantId": вариант, "quantity": 1, "reason": "разбили при выгрузке"},
+    )
+    assert status == 201, ответ
+    assert ответ["writeoff"]["status"]["code"] == "requested"
+    assert ответ["writeoff"]["line"]["variantId"] == вариант
+    # Пока не подтвердили — остаток не тронут
+    assert _остатки(вариант) == (3, 0, 3)
+    status, список = _get_json(сайт, "warehouse/writeoffs", место["кладовщик"])
+    assert ответ["writeoff"]["number"] in [w["number"] for w in список["writeoffs"]]
+    # Чужой склад заявку не видит
+    assert ответ["writeoff"]["number"] not in [
+        w["number"]
+        for w in _get_json(сайт, "warehouse/writeoffs", место["чужой_кладовщик"])[1]["writeoffs"]
+    ]
+
+
+def test_вывоз_продавцу(сайт, место):  # noqa: F811
+    данные = _продавец_и_товар(stock=4)
+    вариант = данные["вариант"]
+    _, _, _ = _заказ(сайт, вариант)  # одна штука — под заказом
+    владелец = данные["владелец"]
+
+    status, доступно = _get_json(сайт, "me/removals/available", владелец)
+    assert status == 200
+    [место_вывоза] = доступно["available"]
+    [строка] = место_вывоза["items"]
+    assert (строка["variantId"], строка["good"], строка["defect"]) == (вариант, 3, 0)
+
+    status, ответ = _post_json(
+        сайт,
+        "me/removals/create",
+        владелец,
+        {
+            "warehouse": "test-sklad",
+            "items": [{"variantId": вариант, "kind": "good", "quantity": 4}],
+        },
+    )
+    assert status == 422 and "items" in ответ["errors"]
+    status, ответ = _post_json(
+        сайт,
+        "me/removals/create",
+        владелец,
+        {
+            "warehouse": "test-sklad",
+            "items": [{"variantId": вариант, "kind": "good", "quantity": 2}],
+        },
+    )
+    assert status == 201, ответ
+    вывоз = ответ["removal"]["number"]
+    assert ответ["removal"]["status"]["code"] == "requested" and ответ["removal"]["canCancel"]
+    # Заявленное к вывозу больше не «доступно»
+    [строка] = _get_json(сайт, "me/removals/available", владелец)[1]["available"][0]["items"]
+    assert строка["good"] == 1
+
+    # Чужой склад заявку не видит и не собирает
+    assert _post_json(сайт, f"warehouse/removals/{вывоз}/ready", место["чужой_кладовщик"])[0] == 404
+    status, собран = _post_json(сайт, f"warehouse/removals/{вывоз}/ready", место["кладовщик"])
+    assert status == 200 and собран["removal"]["status"]["code"] == "ready"
+    # Товар ушёл из остатка сразу — движением по строке заявки
+    assert _остатки(вариант) == (2, 1, 2)
+    assert sql(
+        "select kind, grade, quantity from market_stock_movements "
+        "where variant_id = %s and removal_item_id is not null",
+        [вариант],
+    ) == [("return_to_seller", "good", -2)]
+    # Собранный — уже не отменить
+    assert _post_json(сайт, f"me/removals/{вывоз}/cancel", владелец)[0] == 409
+    status, отдан = _post_json(сайт, f"warehouse/removals/{вывоз}/done", место["кладовщик"])
+    assert status == 200 and отдан["removal"]["status"]["code"] == "done"
+    assert [
+        r["status"]["code"] for r in _get_json(сайт, "me/removals", владелец)[1]["removals"]
+    ] == ["done"]
+
+    # Отменить можно, пока не собрали; чужой продавец — 404
+    status, ответ = _post_json(
+        сайт,
+        "me/removals/create",
+        владелец,
+        {
+            "warehouse": "test-sklad",
+            "items": [{"variantId": вариант, "kind": "good", "quantity": 1}],
+        },
+    )
+    второй = ответ["removal"]["number"]
+    assert (
+        _post_json(сайт, f"me/removals/{второй}/cancel", _продавец_и_товар()["владелец"])[0] == 404
+    )
+    status, отменён = _post_json(сайт, f"me/removals/{второй}/cancel", владелец)
+    assert status == 200 and отменён["removal"]["status"]["code"] == "cancelled"
+    _склады_сходятся()
+
+
+def test_отменённый_администратором_в_пункте(сайт, место):  # noqa: F811
+    """Заказ, отменённый уже в пункте, — «отменён администратором», а не «не забрали в срок»."""
+    from .test_market_orders import _python, _до_выдачи
+
+    данные = _продавец_и_товар(stock=1)
+    _, number, pk = _заказ(сайт, данные["вариант"])
+    _до_выдачи(pk, место["кладовщик"], выдать=False)
+    assert (
+        _python(
+            "from savdex.market import orders\n"
+            "from savdex.market.common import one\n"
+            "o = one(f'select {orders._CLOSE_FIELDS} from market_orders where id = %s', "
+            f"[{pk}])\n"
+            "print(orders._close(o, orders.CANCELLED, actor='staff', note='ошибка в заказе'))"
+        )
+        == "True"
+    )
+
+    невостребованные = _get_json(сайт, "point/unclaimed", место["выдающий"])[1]["orders"]
+    строка = next(o for o in невостребованные if o["number"] == number)
+    assert строка["reason"] == {"code": "cancelled", "text": "Отменён администратором"}
