@@ -180,13 +180,16 @@ def test_день_не_повторяется(компании, tmp_path):
     from savdex.schedule import job
 
     state = tmp_path / "state"
-    # Ежечасное снятие (expire_listings_hourly) в этот час тоже уже прошло
+    # Ежечасное снятие (expire_listings_hourly) в этот час тоже уже прошло.
+    # Суточное — тоже по последнему назначенному моменту: до 06:00 это
+    # вчерашний день, и сегодняшняя дата в состоянии его не закрывает
     сейчас = datetime.now(UTC).replace(tzinfo=None)
+    суточная = job("expire_listings")
     часовая = job("expire_listings_hourly")
     state.write_text(
         json.dumps(
             {
-                "expire_listings": datetime.now(UTC).date().isoformat(),
+                "expire_listings": суточная.mark(суточная.due(сейчас)),
                 "expire_listings_hourly": часовая.mark(часовая.due(сейчас)),
             }
         )
