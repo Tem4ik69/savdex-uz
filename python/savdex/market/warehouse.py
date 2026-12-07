@@ -1153,6 +1153,10 @@ def issue(order_id: int, code: str, *, actor_user_id: int, ip: str | None = None
     entered = _DIGITS.sub("", code or "")[: CODE_DIGITS + 2]
 
     with transaction.atomic():
+        # Попытки одного сотрудника — по очереди (замок до конца транзакции):
+        # предел считается по уже записанным неудачам
+        _lock_staff(actor_user_id)
+
         if _staff_wrong_count(actor_user_id) >= STAFF_WRONG_PER_HOUR:
             _journal_failure(order_id, actor_user_id, "staff_limit", ip)
 
@@ -1240,6 +1244,15 @@ def unlock_code(order_id: int, *, actor_user_id: int) -> bool:
         log.info("market.pickup.unlocked order=%s by=%s", order_id, actor_user_id)
 
     return done
+
+
+#: Ключ замка попыток сотрудника (pg_advisory_xact_lock с номером сотрудника)
+_STAFF_LOCK = "market-pickup-staff"
+
+
+def _lock_staff(actor_user_id: int) -> None:
+    """Замок сотрудника пункта на время транзакции ввода кода (pg_advisory_xact_lock)."""
+    rows("select pg_advisory_xact_lock(hashtextextended(%s, %s))", [_STAFF_LOCK, actor_user_id])
 
 
 def _staff_wrong_count(actor_user_id: int) -> int:

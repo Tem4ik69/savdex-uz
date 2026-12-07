@@ -299,6 +299,7 @@ def _manage(*args: str) -> subprocess.CompletedProcess[str]:
         env={**ОКРУЖЕНИЕ, "PYTHONPATH": str(PYTHON)},
         capture_output=True,
         text=True,
+        timeout=300,
     )
 
 
