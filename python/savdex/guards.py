@@ -265,6 +265,13 @@ OWNED_TABLES: frozenset[str] = frozenset(
         "market_shipments",
         "market_shipment_orders",
         "market_stock_movements",
+        # Склад, этап 2б (миграция 2026_12_07_100000): остаток брака пишет
+        # триггер движений (у роли приложения — только чтение); заявки на
+        # списание и вывоз — без delete
+        "market_warehouse_defects",
+        "market_writeoffs",
+        "market_removals",
+        "market_removal_items",
     }
 )
 
