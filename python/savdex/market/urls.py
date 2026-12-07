@@ -91,6 +91,40 @@ urlpatterns = [
                 "warehouse.picking.start",
             ),
             (
+                rf"warehouse/picking/(?P<number>{_NUMBER})/done$",
+                staff_api.warehouse_picking_done,
+                "warehouse.picking.done",
+            ),
+            (r"warehouse/writeoffs$", staff_api.warehouse_writeoffs, "warehouse.writeoffs"),
+            (
+                r"warehouse/writeoffs/create$",
+                staff_api.warehouse_writeoff_create,
+                "warehouse.writeoffs.create",
+            ),
+            (r"warehouse/removals$", staff_api.warehouse_removals, "warehouse.removals"),
+            (
+                rf"warehouse/removals/(?P<number>{_NUMBER})/ready$",
+                staff_api.warehouse_removal_ready,
+                "warehouse.removal.ready",
+            ),
+            (
+                rf"warehouse/removals/(?P<number>{_NUMBER})/done$",
+                staff_api.warehouse_removal_done,
+                "warehouse.removal.done",
+            ),
+            (r"me/removals$", staff_api.my_removals, "me.removals"),
+            (
+                r"me/removals/available$",
+                staff_api.my_removals_available,
+                "me.removals.available",
+            ),
+            (r"me/removals/create$", staff_api.my_removal_create, "me.removals.create"),
+            (
+                rf"me/removals/(?P<number>{_NUMBER})/cancel$",
+                staff_api.my_removal_cancel,
+                "me.removal.cancel",
+            ),
+            (
                 r"warehouse/shipments/ready$",
                 staff_api.warehouse_shipments_ready,
                 "warehouse.shipments.ready",

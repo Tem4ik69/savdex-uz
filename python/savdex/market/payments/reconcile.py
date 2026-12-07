@@ -80,6 +80,7 @@ _PAID_ORDER = frozenset(
     {
         orders.PAID,
         orders.ASSEMBLING,
+        orders.ASSEMBLED,
         orders.IN_TRANSIT,
         orders.READY,
         orders.ISSUED,

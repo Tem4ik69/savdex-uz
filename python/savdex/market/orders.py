@@ -63,6 +63,8 @@ CREATED = "created"
 PAID = "paid"
 CASH_ON_PICKUP = "cash_on_pickup"
 ASSEMBLING = "assembling"
+#: Собран и упакован, ждёт отгрузки (миграция 2026_12_07_100000): с местами
+ASSEMBLED = "assembled"
 IN_TRANSIT = "in_transit"
 READY = "ready"
 ISSUED = "issued"
@@ -76,6 +78,7 @@ STATUSES: dict[str, str] = {
     PAID: "Оплачен картой",
     CASH_ON_PICKUP: "Оплата при получении",
     ASSEMBLING: "Собирается",
+    ASSEMBLED: "Собран, ждёт отгрузки",
     IN_TRANSIT: "В пути в пункт выдачи",
     READY: "Можно забрать",
     ISSUED: "Выдан",
@@ -90,7 +93,8 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     CREATED: frozenset({PAID, CASH_ON_PICKUP, CANCELLED}),
     PAID: frozenset({ASSEMBLING, REFUND_PENDING}),
     CASH_ON_PICKUP: frozenset({ASSEMBLING, CANCELLED}),
-    ASSEMBLING: frozenset({IN_TRANSIT, CANCELLED, REFUND_PENDING}),
+    ASSEMBLING: frozenset({ASSEMBLED, CANCELLED, REFUND_PENDING}),
+    ASSEMBLED: frozenset({IN_TRANSIT, CANCELLED, REFUND_PENDING}),
     IN_TRANSIT: frozenset({READY}),
     # Не забрали за N дней — закрывается сам (warehouse.expire_unclaimed):
     # картой — к возврату денег, при получении — отменён
@@ -102,7 +106,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 #: Покупатель отменяет сам — только до отгрузки со склада (ТЗ, раздел 7)
-CANCELLABLE = frozenset({CREATED, PAID, CASH_ON_PICKUP, ASSEMBLING})
+CANCELLABLE = frozenset({CREATED, PAID, CASH_ON_PICKUP, ASSEMBLING, ASSEMBLED})
 
 #: Незавершённые заказы покупателя (ждут оплаты картой или с оплатой при
 #: получении, ещё не собираются) — держат резерв; их не больше MAX_OPEN_ORDERS
@@ -973,9 +977,9 @@ def expire(
 # ── Сотрудник: сборка, отгрузка, выдача ───────────────────────────
 
 #: Следующий шаг заказа, который двигает сотрудник кнопкой в админке
-#: заказов: только «в сборку». Дальше — отгрузкой (уехала → «в пути»,
-#: принята в пункте → «можно забрать») и выдачей по коду в пункте
-#: (savdex/market/warehouse.py)
+#: заказов: только «в сборку»; «собран» — с числом мест (assemble). Дальше
+#: — отгрузкой (уехала → «в пути», принята в пункте → «можно забрать») и
+#: выдачей по коду в пункте (savdex/market/warehouse.py)
 STAFF_STEPS: dict[str, str] = {
     PAID: ASSEMBLING,
     CASH_ON_PICKUP: ASSEMBLING,
@@ -985,8 +989,8 @@ STAFF_STEPS: dict[str, str] = {
 #: «оплата при получении» и «собирается», оплаченный картой — из «оплачен» и
 #: «собирается» (деньги — к возврату, refund_pending)
 STAFF_CANCELLABLE: dict[str, frozenset[str]] = {
-    "cash": frozenset({CASH_ON_PICKUP, ASSEMBLING}),
-    "card": frozenset({PAID, ASSEMBLING}),
+    "cash": frozenset({CASH_ON_PICKUP, ASSEMBLING, ASSEMBLED}),
+    "card": frozenset({PAID, ASSEMBLING, ASSEMBLED}),
 }
 
 
@@ -1099,6 +1103,43 @@ def advance(order_id: int, before: str, *, actor_user_id: int, note: str | None 
     return transition(
         order_id, before, after, actor="staff", actor_user_id=actor_user_id, note=note
     )
+
+
+#: Мест (коробок) у собранного заказа — как у проверки базы
+MAX_PLACES = 99
+
+
+def assemble(order_id: int, places: int, *, actor_user_id: int) -> bool:
+    """
+    «Собран»: из «собирается» — с числом мест (1–MAX_PLACES), кто и когда.
+    False — статус уже другой (повторный щелчок, отмена покупателем).
+    ValueError — мест вне пределов (ошибка ввода, а не статуса).
+    """
+    if isinstance(places, bool) or not isinstance(places, int) or not 1 <= places <= MAX_PLACES:
+        raise ValueError(f"мест — от 1 до {MAX_PLACES}")
+
+    with transaction.atomic():
+        # Места и время — до смены статуса: «собран» без них база не примет
+        if not write(
+            "update market_orders set places = %s, assembled_at = %s, assembled_by = %s "
+            "where id = %s and status = %s",
+            [places, now(), actor_user_id, order_id, ASSEMBLING],
+        ):
+            return False
+
+        if not transition(
+            order_id,
+            ASSEMBLING,
+            ASSEMBLED,
+            actor="staff",
+            actor_user_id=actor_user_id,
+            note=f"мест: {places}",
+        ):
+            transaction.set_rollback(True)
+
+            return False
+
+    return True
 
 
 def issue(order_id: int, warehouse_id: int, *, actor_user_id: int) -> bool:

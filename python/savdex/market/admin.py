@@ -1042,6 +1042,7 @@ _ORDER_TONES = {
     orders.PAID: "success",
     orders.CASH_ON_PICKUP: "info",
     orders.ASSEMBLING: "info",
+    orders.ASSEMBLED: "info",
     orders.IN_TRANSIT: "info",
     orders.READY: "success",
     orders.ISSUED: "gray",
@@ -1110,6 +1111,16 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
         if after is not None:
             found.append((f"to:{obj.status}:{after}", _STEP_LABELS[after], False))
 
+        # «Собран» — с числом мест: первое число в комментарии, иначе 1
+        if obj.status == orders.ASSEMBLING:
+            found.append(
+                (
+                    f"assemble:{obj.status}:{orders.ASSEMBLED}",
+                    "Собран (мест — числом в комментарии, иначе 1)",
+                    False,
+                )
+            )
+
         if orders.staff_can_cancel(obj.status, obj.payment_method):
             label = (
                 "Отменить заказ (деньги — к возврату)"
@@ -1132,13 +1143,13 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
         return admin.can(self.decide_ability) or admin.can(STOCK_ABILITY)
 
     def decisions_for(self, request: HttpRequest, obj: Order) -> list[tuple[str, str, bool]]:
-        """Склад ставит «в сборку», но не отменяет и не открывает ввод кода."""
+        """Склад ставит «в сборку» и «собран», но не отменяет и не открывает ввод кода."""
         found = self.decisions(obj)
 
         if _admin_of(request).can(self.decide_ability):
             return found
 
-        return [item for item in found if item[0].startswith("to:")]
+        return [item for item in found if item[0].startswith(("to:", "assemble:"))]
 
     def decide(
         self,
@@ -1180,6 +1191,15 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
                 after = orders.staff_cancel(
                     obj.pk, before, actor_user_id=admin.id, note=text or "отменён сотрудником"
                 )
+            elif kind == "assemble":
+                found_places = re.search(r"\d+", text or "")
+                places = int(found_places.group()) if found_places else 1
+
+                if not 1 <= places <= orders.MAX_PLACES:
+                    raise DecisionRefused(f"Мест — от 1 до {orders.MAX_PLACES}.")
+
+                moved = orders.assemble(obj.pk, places, actor_user_id=admin.id)
+                after = orders.ASSEMBLED if moved else None
             else:
                 moved = orders.advance(obj.pk, before, actor_user_id=admin.id, note=text)
                 after = rest[0] if moved else None

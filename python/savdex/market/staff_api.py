@@ -2,7 +2,8 @@
 Адреса экранов склада и пункта выдачи — /market/api/warehouse/… и
 /market/api/point/… (экраны Максуда: /market/warehouse, /market/point;
 контракт — resources/js/market/staff/contract.ts и docs/marketplace.md,
-«Экраны склада и пункта — контракт»). Действия — те же, что в админке
+«Экраны склада и пункта — контракт»), и «Вывоз» продавца —
+/market/api/me/removals…. Действия — те же, что в админке
 (savdex/market/warehouse_admin.py), через savdex/market/warehouse.py.
 
 Права — в каждом запросе (docs/marketplace.md, «Права»):
@@ -14,14 +15,15 @@
    администратор заказов (``market_orders.moderate``) — любое, выбирает
    его параметром ``?warehouse=код`` / ``?point=код``.
 3. Каждый номер в адресе и каждый номер в теле ищется с условием «моё
-   место»: чужое — тот же 404, что и несуществующее.
+   место»: чужое — тот же 404, что и несуществующее. Сборка — только
+   заказы своего склада (warehouse.picking_sql).
 4. Ответ — только перечисленные поля: без имени и телефона покупателя и
    без кода выдачи; сумма — только «к оплате при получении».
 
-Чего пока нет — нужна схема (Нозим): «собран» (picking/<номер>/done),
-заявки на списание (writeoffs), вывоз продавцу (removals), учёт брака
-(брак в возврате, ``defect`` в остатках). Эти адреса отвечают 404 — экран
-на тестовом показывает образец.
+Тексты и статусы — на языке адреса (``/uz/market/api/…`` — по-узбекски):
+словарь ``market.staff``, ``market.order.status``, ``market.supply``,
+``market.writeoff``, ``market.removal``; отказы склада — по ключу
+``WarehouseError.key``.
 """
 
 from __future__ import annotations
@@ -36,8 +38,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from savdex import audit
 from savdex.access import Admin
 from savdex.bridge import load_admin
-from savdex.market import orders, warehouse
-from savdex.market.common import one, rows, som
+from savdex.market import orders, sellers, warehouse
+from savdex.market.common import one, rows, som, t
 from savdex.web.actions import form
 from savdex.web.forms import action, input_of
 from savdex.web.shared import Context
@@ -52,13 +54,6 @@ _HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "private, no-s
 
 #: Статусы партий — коды контракта экранов
 _BATCH = {"assembling": "draft", "in_transit": "sent", "delivered": "delivered"}
-_BATCH_TEXT = {
-    "draft": "Собирается",
-    "sent": "В пути",
-    "delivered": "Принята",
-    "received": "Принята складом",
-    "cancelled": "Отменена",
-}
 
 #: Часовой пояс пункта — «день» для наличных и сроков
 _TASHKENT = timedelta(hours=5)
@@ -75,10 +70,6 @@ def _json(data: Any, status: int = 200) -> JsonResponse:  # noqa: ANN401
     return response
 
 
-def _say(text: str, status: int) -> JsonResponse:
-    return _json({"message": text}, status)
-
-
 def _when(value: Any) -> str | None:  # noqa: ANN401
     return orders._when(value)
 
@@ -93,15 +84,31 @@ def _options(value: Any) -> str:  # noqa: ANN401
 
 
 class _Staff:
-    """Сотрудник и его место (склад или пункт) для одного запроса."""
+    """Сотрудник, его место (склад или пункт) и язык ответа — для одного запроса."""
 
-    def __init__(self, admin: Admin, place: dict[str, Any]) -> None:
+    def __init__(self, admin: Admin, place: dict[str, Any], locale: str) -> None:
         self.admin = admin
         self.place = place
+        self.locale = locale
 
     @property
     def id(self) -> int:
         return int(self.place["id"])
+
+    def t(self, key: str, **replace: object) -> str:
+        return t(key, self.locale, **replace)
+
+    def say(self, key: str, status: int, **replace: object) -> JsonResponse:
+        return _json({"message": self.t(f"staff.{key}", **replace)}, status)
+
+    def field(self, name: str, key: str, **replace: object) -> JsonResponse:
+        """422 с полем формы."""
+        text = self.t(f"staff.{key}", **replace)
+
+        return _json({"message": text, "errors": {name: [text]}}, 422)
+
+    def status(self, group: str, code: str) -> dict[str, str]:
+        return {"code": code, "text": self.t(f"{group}.status.{code}")}
 
 
 def _context(request: HttpRequest) -> Context:
@@ -120,12 +127,16 @@ def _who(
     user = ctx.user
 
     if user is None:
-        return None, ctx, _json({"message": "Войдите", "login": ctx.url("/login")}, 401)
+        return (
+            None,
+            ctx,
+            _json({"message": t("staff.login", ctx.locale), "login": ctx.url("/login")}, 401),
+        )
 
     admin = load_admin(connection, int(user["id"]))
 
     if admin is None or not admin.can(ability):
-        return None, ctx, _say("Нет доступа: нужна роль сотрудника склада или пункта.", 403)
+        return None, ctx, _json({"message": t("staff.no_role", ctx.locale)}, 403)
 
     everything = admin.can(EVERYTHING_ABILITY)
     mine = warehouse.places_of(admin.id, everything=everything)
@@ -145,9 +156,9 @@ def _who(
         )
 
     if not found:
-        return None, ctx, _say("Нет доступа: вы не привязаны к складу или пункту.", 403)
+        return None, ctx, _json({"message": t("staff.no_place", ctx.locale)}, 403)
 
-    return _Staff(admin, found[0]), ctx, None
+    return _Staff(admin, found[0], ctx.locale), ctx, None
 
 
 def _record(
@@ -200,6 +211,14 @@ def _get(
     return decorate
 
 
+def _refusal(staff: _Staff, error: warehouse.WarehouseError) -> JsonResponse:
+    """Отказ склада — 409 с текстом на языке экрана (без ключа — русский текст)."""
+    if error.key:
+        return staff.say(error.key, 409, **error.replace)
+
+    return _json({"message": str(error)}, 409)
+
+
 def _post(
     ability: str, kind: str
 ) -> Callable[[Callable[..., HttpResponse]], Callable[..., HttpResponse]]:
@@ -218,7 +237,7 @@ def _post(
             try:
                 return view(request, staff, input_of(request), *args, **kwargs)
             except warehouse.WarehouseError as error:
-                return _say(str(error), 409)
+                return _refusal(staff, error)
 
         wrapped.__name__ = view.__name__
         wrapped.__doc__ = view.__doc__
@@ -238,16 +257,21 @@ def _number(value: Any) -> str:  # noqa: ANN401
 @_get(STOCK_ABILITY, "warehouse")
 def warehouse_me(request: HttpRequest, staff: _Staff) -> HttpResponse:
     """GET warehouse/me — свой склад, сотрудник и сколько ждёт работы."""
+    picking, params = warehouse.picking_sql(staff.id)
     counts = one(
         "select "
         "(select count(*) from market_supplies where warehouse_id = %s and status = 'submitted') "
         " as supplies, "
-        "(select count(*) from market_orders where status = any(%s)) as picking, "
+        f"(select count(*) from market_orders o where {picking}) as picking, "
         "(select count(*) from market_shipments where warehouse_id = %s and direction = 'to_point' "
         " and status = 'assembling') as shipments, "
         "(select count(*) from market_shipments where warehouse_id = %s "
-        " and direction = 'to_warehouse' and status = 'in_transit') as returns",
-        [staff.id, list(_PICKING), staff.id, staff.id],
+        " and direction = 'to_warehouse' and status = 'in_transit') as returns, "
+        "(select count(*) from market_removals where warehouse_id = %s and status = 'requested') "
+        " as removals, "
+        "(select count(*) from market_writeoffs where warehouse_id = %s and status = 'requested') "
+        " as writeoffs",
+        [staff.id, *params, staff.id, staff.id, staff.id, staff.id],
     )
 
     return _json(
@@ -268,14 +292,14 @@ def warehouse_me(request: HttpRequest, staff: _Staff) -> HttpResponse:
 _SUPPLY_STATUSES = ("submitted", "received", "rejected")
 
 
-def _supplies(warehouse_id: int, where: str, params: list[Any]) -> list[dict[str, Any]]:
+def _supplies(staff: _Staff, where: str, params: list[Any]) -> list[dict[str, Any]]:
     found = rows(
         "select s.id, s.number, s.status, s.note, s.expected_at, s.submitted_at, s.received_at, "
         "s.reject_reason, c.name as seller from market_supplies s "
         "join market_sellers ms on ms.id = s.seller_id join companies c on c.id = ms.company_id "
         f"where s.warehouse_id = %s and {where} order by s.submitted_at desc nulls last, s.id desc "
         "limit 200",
-        [warehouse_id, *params],
+        [staff.id, *params],
     )
     items: dict[int, list[dict[str, Any]]] = {}
 
@@ -303,10 +327,7 @@ def _supplies(warehouse_id: int, where: str, params: list[Any]) -> list[dict[str
     return [
         {
             "number": r["number"],
-            "status": {
-                "code": r["status"],
-                "text": warehouse.SUPPLY_STATUSES.get(r["status"], r["status"]),
-            },
+            "status": staff.status("supply", str(r["status"])),
             "seller": {"name": r["seller"]},
             "expectedAt": r["expected_at"].isoformat() if r["expected_at"] else None,
             "note": r["note"],
@@ -336,12 +357,12 @@ def warehouse_supplies(request: HttpRequest, staff: _Staff) -> HttpResponse:
     if status not in _SUPPLY_STATUSES:
         status = "submitted"
 
-    return _json({"supplies": _supplies(staff.id, "s.status = %s", [status])})
+    return _json({"supplies": _supplies(staff, "s.status = %s", [status])})
 
 
 def _supply_answer(staff: _Staff, supply_id: int, message: str) -> HttpResponse:
     return _json(
-        {"message": message, "supply": next(iter(_supplies(staff.id, "s.id = %s", [supply_id])))}
+        {"message": message, "supply": next(iter(_supplies(staff, "s.id = %s", [supply_id])))}
     )
 
 
@@ -349,19 +370,19 @@ def _supply_answer(staff: _Staff, supply_id: int, message: str) -> HttpResponse:
 def warehouse_supply_receive(
     request: HttpRequest, staff: _Staff, data: Mapping[str, Any], number: str
 ) -> HttpResponse:
-    """POST warehouse/supplies/<номер>/receive {items: [{itemId, accepted, defect}]} — по факту."""
+    """
+    POST warehouse/supplies/<номер>/receive {items: [{itemId, accepted,
+    defect}]} — по факту: годное — в остаток, брак — в остаток брака.
+    """
     supply = _supply(staff, number)
 
     if supply is None:
-        return _say("Поставка не найдена.", 404)
+        return staff.say("supply_not_found", 404)
 
     raw = data.get("items")
     counts: dict[int, tuple[int, int]] = {}
 
-    if not isinstance(raw, list):
-        raw = []
-
-    for item in raw:
+    for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, Mapping):
             continue
 
@@ -370,13 +391,7 @@ def warehouse_supply_receive(
         defect = warehouse._count(item.get("defect") if item.get("defect") is not None else 0)
 
         if item_id is None or accepted is None or defect is None or item_id in counts:
-            return _json(
-                {
-                    "message": "Укажите принятое и брак целыми числами по каждой строке.",
-                    "errors": {"items": ["Укажите принятое и брак по каждой строке."]},
-                },
-                422,
-            )
+            return staff.field("items", "err.lines")
 
         counts[item_id] = (accepted, defect)
 
@@ -392,7 +407,9 @@ def warehouse_supply_receive(
         changes={"after": {str(k): {"accepted": a, "defect": d} for k, (a, d) in counts.items()}},
     )
 
-    return _supply_answer(staff, int(supply["id"]), f"Поставка {supply['number']} принята.")
+    return _supply_answer(
+        staff, int(supply["id"]), staff.t("staff.done.supply_received", number=supply["number"])
+    )
 
 
 @_post(STOCK_ABILITY, "warehouse")
@@ -403,14 +420,12 @@ def warehouse_supply_reject(
     supply = _supply(staff, number)
 
     if supply is None:
-        return _say("Поставка не найдена.", 404)
+        return staff.say("supply_not_found", 404)
 
     reason = str(data.get("reason") or "").strip()
 
     if len(reason) < warehouse.MIN_REJECT_REASON:
-        text = f"Напишите причину — не короче {warehouse.MIN_REJECT_REASON} знаков."
-
-        return _json({"message": text, "errors": {"reason": [text]}}, 422)
+        return staff.field("reason", "err.reject_reason", min=warehouse.MIN_REJECT_REASON)
 
     warehouse.supply_reject(int(supply["id"]), reason, actor_user_id=staff.admin.id)
     _record(
@@ -424,7 +439,9 @@ def warehouse_supply_reject(
         reason[:500],
     )
 
-    return _supply_answer(staff, int(supply["id"]), f"Поставка {supply['number']}: отказ.")
+    return _supply_answer(
+        staff, int(supply["id"]), staff.t("staff.done.supply_rejected", number=supply["number"])
+    )
 
 
 # ── Склад: остатки ──────────────────────────────────────────────────
@@ -433,21 +450,25 @@ def warehouse_supply_reject(
 @_get(STOCK_ABILITY, "warehouse")
 def warehouse_stock(request: HttpRequest, staff: _Staff) -> HttpResponse:
     """
-    GET warehouse/stock?q= — остатки своего склада: на полке, в резерве.
-    Брак в остаток не идёт и отдельно пока не учитывается (нужна схема) —
-    ``defect`` всегда 0; ячеек в схеме нет — ``cell`` пусто.
+    GET warehouse/stock?q= — остатки своего склада: годное на полке, в
+    резерве под заказы и брак (отдельный остаток, к продаже не идёт).
+    Резерв варианта — общий на все склады (пока склад один, это точно).
+    Ячеек в схеме нет — ``cell`` пусто.
     """
     query = str(request.GET.get("q") or "").strip()[:100]
     found = rows(
-        "select s.variant_id, s.quantity, v.options, v.sku, v.reserved, p.title, "
-        "c.name as seller from market_warehouse_stock s "
-        "join market_product_variants v on v.id = s.variant_id "
-        "join market_products p on p.id = s.product_id "
+        "select v.id as variant_id, coalesce(s.quantity, 0) as quantity, "
+        "coalesce(d.quantity, 0) as defect, v.options, v.sku, v.reserved, p.title, "
+        "c.name as seller from market_product_variants v "
+        "join market_products p on p.id = v.product_id "
         "join market_sellers ms on ms.id = p.seller_id join companies c on c.id = ms.company_id "
-        "where s.warehouse_id = %s and (s.quantity > 0 or v.reserved > 0) "
+        "left join market_warehouse_stock s on s.variant_id = v.id and s.warehouse_id = %s "
+        "left join market_warehouse_defects d on d.variant_id = v.id and d.warehouse_id = %s "
+        "where (coalesce(s.quantity, 0) > 0 or coalesce(d.quantity, 0) > 0 "
+        " or (s.variant_id is not null and v.reserved > 0)) "
         "and (%s = '' or p.title ilike %s or v.sku ilike %s or c.name ilike %s) "
         "order by p.title, v.sort, v.id limit 500",
-        [staff.id, query, f"%{query}%", f"%{query}%", f"%{query}%"],
+        [staff.id, staff.id, query, f"%{query}%", f"%{query}%", f"%{query}%"],
     )
 
     return _json(
@@ -461,7 +482,7 @@ def warehouse_stock(request: HttpRequest, staff: _Staff) -> HttpResponse:
                     "cell": None,
                     "quantity": int(r["quantity"]),
                     "reserved": int(r["reserved"]),
-                    "defect": 0,
+                    "defect": int(r["defect"]),
                     "seller": {"name": r["seller"]},
                 }
                 for r in found
@@ -471,9 +492,6 @@ def warehouse_stock(request: HttpRequest, staff: _Staff) -> HttpResponse:
 
 
 # ── Склад: сборка ───────────────────────────────────────────────────
-
-#: Заказы к сборке: оплачены картой, «при получении» и уже собираются
-_PICKING = (orders.PAID, orders.CASH_ON_PICKUP, orders.ASSEMBLING)
 
 
 def _order_lines(order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
@@ -499,12 +517,14 @@ def _order_lines(order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     return found
 
 
-def _picking(where: str, params: list[Any]) -> list[dict[str, Any]]:
+def _picking(staff: _Staff, where: str, params: list[Any]) -> list[dict[str, Any]]:
+    """Заказы к сборке своего склада (warehouse.picking_sql) плюс условие ``where``."""
+    picking, picking_params = warehouse.picking_sql(staff.id)
     found = rows(
-        "select o.id, o.number, o.status, o.created_at, p.code, p.name "
+        "select o.id, o.number, o.status, o.places, o.created_at, p.code, p.name "
         "from market_orders o join market_pickup_points p on p.id = o.pickup_point_id "
-        f"where {where} order by p.sort, p.id, o.created_at, o.id limit 500",
-        params,
+        f"where {picking} and {where} order by p.sort, p.id, o.created_at, o.id limit 500",
+        [*picking_params, *params],
     )
     lines = _order_lines([int(r["id"]) for r in found]) if found else {}
 
@@ -513,9 +533,12 @@ def _picking(where: str, params: list[Any]) -> list[dict[str, Any]]:
             "number": r["number"],
             "status": {
                 # Контракт экрана: «оплачен» — и картой, и «при получении»
-                "code": "assembling" if r["status"] == orders.ASSEMBLING else "paid",
-                "text": orders.STATUSES.get(r["status"], r["status"]),
+                "code": r["status"]
+                if r["status"] in (orders.ASSEMBLING, orders.ASSEMBLED)
+                else "paid",
+                "text": staff.t(f"order.status.{r['status']}"),
             },
+            "places": r["places"],
             "pickupPoint": {"code": r["code"], "name": r["name"]},
             "items": lines.get(int(r["id"]), []),
             "createdAt": _when(r["created_at"]),
@@ -526,8 +549,24 @@ def _picking(where: str, params: list[Any]) -> list[dict[str, Any]]:
 
 @_get(STOCK_ABILITY, "warehouse")
 def warehouse_picking(request: HttpRequest, staff: _Staff) -> HttpResponse:
-    """GET warehouse/picking — заказы к сборке, по пунктам выдачи (склад пока один)."""
-    return _json({"orders": _picking("o.status = any(%s)", [list(_PICKING)])})
+    """GET warehouse/picking — заказы к сборке своего склада, по пунктам выдачи."""
+    return _json({"orders": _picking(staff, "true", [])})
+
+
+def _picking_order(staff: _Staff, number: str) -> dict[str, Any] | None:
+    """Заказ к сборке своего склада по номеру — чужой и несуществующий одинаково None."""
+    picking, params = warehouse.picking_sql(staff.id)
+
+    return one(
+        f"select o.id, o.number, o.status from market_orders o where o.number = %s and {picking}",
+        [_number(number), *params],
+    )
+
+
+def _picking_answer(staff: _Staff, order_id: int, message: str) -> HttpResponse:
+    found = _picking(staff, "o.id = %s", [order_id])
+
+    return _json({"message": message, "order": found[0] if found else None})
 
 
 @_post(STOCK_ABILITY, "warehouse")
@@ -535,19 +574,16 @@ def warehouse_picking_start(
     request: HttpRequest, staff: _Staff, data: Mapping[str, Any], number: str
 ) -> HttpResponse:
     """POST warehouse/picking/<номер>/start — «собирается»."""
-    order = one(
-        "select id, number, status from market_orders where number = %s and status = any(%s)",
-        [_number(number), list(_PICKING)],
-    )
+    order = _picking_order(staff, number)
 
     if order is None:
-        return _say("Заказ не найден.", 404)
+        return staff.say("order_not_found", 404)
 
-    if order["status"] == orders.ASSEMBLING:
-        return _say("Заказ уже собирается.", 409)
+    if order["status"] in (orders.ASSEMBLING, orders.ASSEMBLED):
+        return staff.say("already_assembling", 409)
 
     if not orders.advance(int(order["id"]), str(order["status"]), actor_user_id=staff.admin.id):
-        return _say("Статус заказа уже изменился — обновите список.", 409)
+        return staff.say("err.changed", 409)
 
     _record(
         request,
@@ -560,18 +596,56 @@ def warehouse_picking_start(
         changes={"before": {"status": order["status"]}, "after": {"status": orders.ASSEMBLING}},
     )
 
-    return _json(
-        {
-            "message": f"Заказ {order['number']} — собирается.",
-            "order": next(iter(_picking("o.id = %s", [int(order["id"])]))),
-        }
+    return _picking_answer(
+        staff, int(order["id"]), staff.t("staff.done.picking_started", number=order["number"])
+    )
+
+
+@_post(STOCK_ABILITY, "warehouse")
+def warehouse_picking_done(
+    request: HttpRequest, staff: _Staff, data: Mapping[str, Any], number: str
+) -> HttpResponse:
+    """POST warehouse/picking/<номер>/done {places} — «собран», мест — от 1 до 99."""
+    order = _picking_order(staff, number)
+
+    if order is None:
+        return staff.say("order_not_found", 404)
+
+    places = warehouse._count(data.get("places"))
+
+    if places is None or not 1 <= places <= orders.MAX_PLACES:
+        return staff.field("places", "places", max=orders.MAX_PLACES)
+
+    if order["status"] != orders.ASSEMBLING or not orders.assemble(
+        int(order["id"]), places, actor_user_id=staff.admin.id
+    ):
+        return staff.say("err.changed", 409)
+
+    _record(
+        request,
+        staff,
+        "market_stock",
+        "status_changed",
+        "Order",
+        int(order["id"]),
+        str(order["number"]),
+        f"мест: {places}",
+        {"before": {"status": orders.ASSEMBLING}, "after": {"status": orders.ASSEMBLED}},
+    )
+
+    return _picking_answer(
+        staff,
+        int(order["id"]),
+        staff.t("staff.done.picking_done", number=order["number"], places=places),
     )
 
 
 # ── Склад: партии в пункты ──────────────────────────────────────────
 
 
-def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[dict[str, Any]]:
+def _batches(
+    staff: _Staff, where: str, params: list[Any], *, returns: bool = False
+) -> list[dict[str, Any]]:
     """Партии (отгрузки) — по контракту экранов: склад → пункт или возврат."""
     found = rows(
         "select s.id, s.number, s.status, s.shipped_at, s.delivered_at, "
@@ -586,8 +660,9 @@ def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[di
 
     if found:
         for r in rows(
-            "select so.shipment_id, o.id, o.number, o.status, o.cancel_reason "
-            "from market_shipment_orders so join market_orders o on o.id = so.order_id "
+            "select so.shipment_id, so.problem, o.id, o.number, o.places, o.pickup_outcome, "
+            "o.cancel_reason from market_shipment_orders so "
+            "join market_orders o on o.id = so.order_id "
             "where so.shipment_id = any(%s) order by o.id",
             [[int(r["id"]) for r in found]],
         ):
@@ -608,7 +683,7 @@ def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[di
         )
         batch: dict[str, Any] = {
             "number": r["number"],
-            "status": {"code": code, "text": _BATCH_TEXT.get(code, code)},
+            "status": {"code": code, "text": staff.t(f"staff.batch.{code}")},
             "warehouse": {"code": r["w_code"], "name": r["w_name"]},
             "pickupPoint": {"code": r["p_code"], "name": r["p_name"], "address": r["p_address"]},
             "sentAt": _when(r["shipped_at"]),
@@ -620,7 +695,7 @@ def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[di
             batch["orders"] = [
                 {
                     "number": o["number"],
-                    "reason": o["cancel_reason"] or "",
+                    "reason": staff.t(f"staff.reason.{_reason(o)}"),
                     "items": lines.get(int(o["id"]), []),
                 }
                 for o in members
@@ -628,15 +703,7 @@ def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[di
         else:
             batch["deliveredAt"] = _when(r["delivered_at"])
             batch["orders"] = [
-                {
-                    "number": o["number"],
-                    # Мест в схеме нет — экран пишет «—»
-                    "places": None,
-                    # Партию приняли, а заказ остался «в пути» — пункт отметил проблему
-                    "problem": "проблема при приёмке"
-                    if r["status"] == "delivered" and o["status"] == orders.IN_TRANSIT
-                    else None,
-                }
+                {"number": o["number"], "places": o["places"], "problem": o["problem"]}
                 for o in members
             ]
 
@@ -645,9 +712,22 @@ def _batches(where: str, params: list[Any], *, returns: bool = False) -> list[di
     return result
 
 
+def _reason(order: Mapping[str, Any]) -> str:
+    """Почему заказ возвращается из пункта: отказ, не забрали или отменён администратором."""
+    outcome = order.get("pickup_outcome")
+
+    if outcome == "refused":
+        return "refused"
+
+    if outcome == "unclaimed":
+        return "expired"
+
+    return "cancelled"
+
+
 @_get(STOCK_ABILITY, "warehouse")
 def warehouse_shipments_ready(request: HttpRequest, staff: _Staff) -> HttpResponse:
-    """GET warehouse/shipments/ready — сколько заказов этого склада ждёт отгрузки, по пунктам."""
+    """GET warehouse/shipments/ready — сколько собранных заказов этого склада ждёт отгрузки."""
     points = []
 
     for p in rows("select id, code, name from market_pickup_points order by sort, id"):
@@ -665,6 +745,7 @@ def warehouse_shipments(request: HttpRequest, staff: _Staff) -> HttpResponse:
     return _json(
         {
             "shipments": _batches(
+                staff,
                 "s.warehouse_id = %s and s.direction = 'to_point' and s.status <> 'cancelled'",
                 [staff.id],
             )
@@ -683,9 +764,7 @@ def warehouse_shipment_create(
     )
 
     if point is None:
-        text = "Выберите пункт выдачи."
-
-        return _json({"message": text, "errors": {"pickupPoint": [text]}}, 422)
+        return staff.field("pickupPoint", "point_required")
 
     shipment_id, number, count = warehouse.shipment_create(
         staff.id, int(point["id"]), "to_point", actor_user_id=staff.admin.id
@@ -703,8 +782,10 @@ def warehouse_shipment_create(
 
     return _json(
         {
-            "message": f"Партия {number} в {point['name']}: заказов {count}.",
-            "shipment": next(iter(_batches("s.id = %s", [shipment_id]))),
+            "message": staff.t(
+                "staff.done.shipment_created", number=number, point=point["name"], count=count
+            ),
+            "shipment": next(iter(_batches(staff, "s.id = %s", [shipment_id]))),
         },
         201,
     )
@@ -728,7 +809,7 @@ def warehouse_shipment_send(
     shipment = _own_shipment(staff, number, "to_point", "warehouse")
 
     if shipment is None:
-        return _say("Партия не найдена.", 404)
+        return staff.say("batch_not_found", 404)
 
     count = warehouse.shipment_ship(int(shipment["id"]), actor_user_id=staff.admin.id)
     _record(
@@ -737,8 +818,8 @@ def warehouse_shipment_send(
 
     return _json(
         {
-            "message": f"Партия {shipment['number']} уехала: заказов {count}.",
-            "shipment": next(iter(_batches("s.id = %s", [int(shipment["id"])]))),
+            "message": staff.t("staff.done.shipment_sent", number=shipment["number"], count=count),
+            "shipment": next(iter(_batches(staff, "s.id = %s", [int(shipment["id"])]))),
         }
     )
 
@@ -752,6 +833,7 @@ def warehouse_returns(request: HttpRequest, staff: _Staff) -> HttpResponse:
     return _json(
         {
             "returns": _batches(
+                staff,
                 "s.warehouse_id = %s and s.direction = 'to_warehouse' "
                 "and s.status in ('in_transit', 'delivered')",
                 [staff.id],
@@ -767,36 +849,46 @@ def warehouse_return_receive(
 ) -> HttpResponse:
     """
     POST warehouse/returns/<номер>/receive {items?: [{order, variantId, good,
-    defect}]} — возврат принят: товар и так в остатке (он наш). Брак при
-    возврате учитывать пока нечем (нужна схема) — ``defect`` больше нуля —
-    422; заказ не из этой партии — 422.
+    defect}]} — возврат принят: годное и так в остатке (товар наш), брак —
+    переводится из годного в брак (``to_defect`` по заказу). Заказ не из
+    этой партии или брак больше позиции — 422.
     """
     shipment = _own_shipment(staff, number, "to_warehouse", "warehouse")
 
     if shipment is None:
-        return _say("Партия не найдена.", 404)
+        return staff.say("batch_not_found", 404)
 
-    inside = {str(o["number"]) for o in warehouse.shipment_orders(int(shipment["id"]))}
+    ids = {str(o["number"]): int(o["id"]) for o in warehouse.shipment_orders(int(shipment["id"]))}
+    defects: dict[int, dict[int, int]] = {}
     raw = data.get("items")
 
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, Mapping):
             continue
 
-        if _number(item.get("order")) not in inside:
-            text = "Заказ не из этой партии."
+        order_id = ids.get(_number(item.get("order")))
+        variant_id = warehouse._count(item.get("variantId"))
+        defect = warehouse._count(item.get("defect") if item.get("defect") is not None else 0)
 
-            return _json({"message": text, "errors": {"items": [text]}}, 422)
+        if order_id is None:
+            return staff.field("items", "err.not_in_batch")
 
-        if (warehouse._count(item.get("defect")) or 0) > 0:
-            text = (
-                "Брак при возврате пока не учитывается: примите годным и спишите через "
-                "администратора."
-            )
+        if variant_id is None or defect is None or defect < 0:
+            return staff.field("items", "err.defect_line")
 
-            return _json({"message": text, "errors": {"items": [text]}}, 422)
+        if defect:
+            defects.setdefault(order_id, {})[variant_id] = defect
 
-    count = warehouse.shipment_deliver(int(shipment["id"]), actor_user_id=staff.admin.id)
+    try:
+        count = warehouse.shipment_deliver(
+            int(shipment["id"]), actor_user_id=staff.admin.id, defects=defects
+        )
+    except warehouse.WarehouseError as error:
+        if error.key == "err.defect_line":
+            return staff.field("items", "err.defect_line")
+
+        raise
+
     _record(
         request,
         staff,
@@ -805,14 +897,172 @@ def warehouse_return_receive(
         "Shipment",
         int(shipment["id"]),
         str(shipment["number"]),
+        f"брак: {sum(sum(v.values()) for v in defects.values())}" if defects else None,
     )
 
     return _json(
         {
-            "message": f"Возврат {shipment['number']} принят: заказов {count}.",
-            "batch": next(iter(_batches("s.id = %s", [int(shipment["id"])], returns=True))),
+            "message": staff.t(
+                "staff.done.return_received", number=shipment["number"], count=count
+            ),
+            "batch": next(iter(_batches(staff, "s.id = %s", [int(shipment["id"])], returns=True))),
         }
     )
+
+
+# ── Склад: заявки на списание ───────────────────────────────────────
+
+
+def _writeoffs(staff: _Staff, where: str, params: list[Any]) -> list[dict[str, Any]]:
+    found = rows(
+        "select w.id, w.number, w.status, w.grade, w.quantity, w.reason, w.reject_reason, "
+        "w.created_at, w.decided_at, v.id as variant_id, v.options, v.sku, p.title, "
+        "u.name as author from market_writeoffs w "
+        "join market_product_variants v on v.id = w.variant_id "
+        "join market_products p on p.id = w.product_id "
+        "left join users u on u.id = w.requested_by "
+        f"where w.warehouse_id = %s and {where} order by w.created_at desc, w.id desc limit 200",
+        [staff.id, *params],
+    )
+
+    return [
+        {
+            "number": r["number"],
+            "status": staff.status("writeoff", str(r["status"])),
+            "line": {
+                "variantId": int(r["variant_id"]),
+                "title": r["title"],
+                "options": _options(r["options"]),
+                "sku": r["sku"],
+                "cell": None,
+                "quantity": int(r["quantity"]),
+            },
+            "kind": r["grade"],
+            "reason": r["reason"],
+            "rejectReason": r["reject_reason"],
+            "author": {"name": r["author"] or "—"},
+            "createdAt": _when(r["created_at"]),
+            "decidedAt": _when(r["decided_at"]),
+        }
+        for r in found
+    ]
+
+
+@_get(STOCK_ABILITY, "warehouse")
+def warehouse_writeoffs(request: HttpRequest, staff: _Staff) -> HttpResponse:
+    """GET warehouse/writeoffs — заявки на списание своего склада (решает администратор)."""
+    return _json({"writeoffs": _writeoffs(staff, "true", [])})
+
+
+@_post(STOCK_ABILITY, "warehouse")
+def warehouse_writeoff_create(
+    request: HttpRequest, staff: _Staff, data: Mapping[str, Any]
+) -> HttpResponse:
+    """
+    POST warehouse/writeoffs/create {variantId, quantity, reason, kind?:
+    good | defect} — заявка на списание; остаток не трогает, пока её не
+    подтвердил администратор (не автор).
+    """
+    variant_id = warehouse._count(data.get("variantId"))
+    quantity = warehouse._count(data.get("quantity"))
+    grade = str(data.get("kind") or "good")
+
+    if variant_id is None or variant_id <= 0:
+        return staff.field("variantId", "err.no_variant")
+
+    if quantity is None:
+        return staff.field("quantity", "err.quantity", max=warehouse.MAX_SUPPLY_QUANTITY)
+
+    writeoff_id, number = warehouse.request_writeoff(
+        staff.id,
+        variant_id,
+        grade,
+        quantity,
+        str(data.get("reason") or ""),
+        actor_user_id=staff.admin.id,
+    )
+    _record(
+        request,
+        staff,
+        "market_stock",
+        "created",
+        "Writeoff",
+        writeoff_id,
+        number,
+        str(data.get("reason") or "").strip()[:500],
+    )
+
+    return _json(
+        {
+            "message": staff.t("staff.done.writeoff_requested", number=number),
+            "writeoff": next(iter(_writeoffs(staff, "w.id = %s", [writeoff_id]))),
+        },
+        201,
+    )
+
+
+# ── Склад: вывоз продавцам ──────────────────────────────────────────
+
+
+def _removal(staff: _Staff, number: str) -> dict[str, Any] | None:
+    return one(
+        "select id, number, status from market_removals where number = %s and warehouse_id = %s",
+        [_number(number), staff.id],
+    )
+
+
+@_get(STOCK_ABILITY, "warehouse")
+def warehouse_removals(request: HttpRequest, staff: _Staff) -> HttpResponse:
+    """GET warehouse/removals — заявки продавцов на вывоз со своего склада."""
+    return _json({"removals": warehouse.removals("r.warehouse_id = %s", [staff.id], staff.locale)})
+
+
+def _removal_step(request: HttpRequest, staff: _Staff, number: str, step: str) -> HttpResponse:
+    removal = _removal(staff, number)
+
+    if removal is None:
+        return staff.say("removal_not_found", 404)
+
+    if step == "ready":
+        warehouse.removal_ready(int(removal["id"]), actor_user_id=staff.admin.id)
+    else:
+        warehouse.removal_done(int(removal["id"]), actor_user_id=staff.admin.id)
+
+    _record(
+        request,
+        staff,
+        "market_stock",
+        "status_changed",
+        "Removal",
+        int(removal["id"]),
+        str(removal["number"]),
+        step,
+    )
+
+    return _json(
+        {
+            "message": staff.t(f"staff.done.removal_{step}", number=removal["number"]),
+            "removal": next(
+                iter(warehouse.removals("r.id = %s", [int(removal["id"])], staff.locale))
+            ),
+        }
+    )
+
+
+@_post(STOCK_ABILITY, "warehouse")
+def warehouse_removal_ready(
+    request: HttpRequest, staff: _Staff, data: Mapping[str, Any], number: str
+) -> HttpResponse:
+    """POST warehouse/removals/<номер>/ready — собран: товар уходит из остатка."""
+    return _removal_step(request, staff, number, "ready")
+
+
+@_post(STOCK_ABILITY, "warehouse")
+def warehouse_removal_done(
+    request: HttpRequest, staff: _Staff, data: Mapping[str, Any], number: str
+) -> HttpResponse:
+    """POST warehouse/removals/<номер>/done — отдан продавцу."""
+    return _removal_step(request, staff, number, "done")
 
 
 # ── Пункт выдачи ────────────────────────────────────────────────────
@@ -855,6 +1105,7 @@ def point_batches(request: HttpRequest, staff: _Staff) -> HttpResponse:
     return _json(
         {
             "batches": _batches(
+                staff,
                 "s.pickup_point_id = %s and s.direction = 'to_point' "
                 "and s.status in ('in_transit', 'delivered')",
                 [staff.id],
@@ -869,13 +1120,13 @@ def point_batch_accept(
 ) -> HttpResponse:
     """
     POST point/batches/<номер>/accept {problems?: [{order, note}]} — партия
-    принята: заказы «можно забрать», кроме проблемных (остаются «в пути» с
-    пометкой — решает администратор).
+    принята: заказы «можно забрать», кроме проблемных (остаются «в пути»,
+    текст проблемы — у заказа в партии; решает администратор).
     """
     shipment = _own_shipment(staff, number, "to_point", "point")
 
     if shipment is None:
-        return _say("Партия не найдена.", 404)
+        return staff.say("batch_not_found", 404)
 
     ids = {str(o["number"]): int(o["id"]) for o in warehouse.shipment_orders(int(shipment["id"]))}
     problems: dict[int, str] = {}
@@ -888,9 +1139,7 @@ def point_batch_accept(
         order_id = ids.get(_number(item.get("order")))
 
         if order_id is None:
-            text = "Заказ не из этой партии."
-
-            return _json({"message": text, "errors": {"problems": [text]}}, 422)
+            return staff.field("problems", "err.not_in_batch")
 
         problems[order_id] = str(item.get("note") or "").strip()[:300]
 
@@ -907,12 +1156,15 @@ def point_batch_accept(
         str(shipment["number"]),
         f"проблемных: {len(problems)}" if problems else None,
     )
+    message = staff.t("staff.done.batch_accepted", number=shipment["number"], count=count)
+
+    if problems:
+        message += " " + staff.t("staff.done.batch_problems", count=len(problems))
 
     return _json(
         {
-            "message": f"Партия {shipment['number']} принята: заказов {count}"
-            + (f", с проблемой — {len(problems)}." if problems else "."),
-            "batch": next(iter(_batches("s.id = %s", [int(shipment["id"])]))),
+            "message": message,
+            "batch": next(iter(_batches(staff, "s.id = %s", [int(shipment["id"])]))),
         }
     )
 
@@ -920,14 +1172,14 @@ def point_batch_accept(
 def _point_order(staff: _Staff, number: str) -> dict[str, Any] | None:
     """Заказ своего пункта по номеру с наклейки — чужой и несуществующий одинаково None."""
     return one(
-        "select id, number, status, payment_method, total, ready_at, issued_at, "
+        "select id, number, status, payment_method, total, places, ready_at, issued_at, "
         "pickup_code_attempts, pickup_code_locked_until from market_orders "
         "where number = %s and pickup_point_id = %s",
         [_number(number), staff.id],
     )
 
 
-def _point_view(order: Mapping[str, Any]) -> dict[str, Any]:
+def _point_view(staff: _Staff, order: Mapping[str, Any]) -> dict[str, Any]:
     """Заказ для пункта: без имени, телефона и кода; сумма — только «при получении»."""
     locked = warehouse.code_locked(order)
     ready = order["status"] == orders.READY
@@ -935,11 +1187,8 @@ def _point_view(order: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "number": order["number"],
-        "status": {
-            "code": order["status"],
-            "text": orders.STATUSES.get(str(order["status"]), str(order["status"])),
-        },
-        "places": None,
+        "status": staff.status("order", str(order["status"])),
+        "places": order["places"],
         "toPay": som(int(order["total"]))
         if order["payment_method"] == "cash"
         and order["status"] in (orders.IN_TRANSIT, orders.READY)
@@ -958,9 +1207,9 @@ def point_order(request: HttpRequest, staff: _Staff, number: str) -> HttpRespons
     order = _point_order(staff, number)
 
     if order is None:
-        return _say("Заказ не найден в вашем пункте.", 404)
+        return staff.say("order_not_found_point", 404)
 
-    return _json({"order": _point_view(order)})
+    return _json({"order": _point_view(staff, order)})
 
 
 @_post(PICKUP_ABILITY, "point")
@@ -976,7 +1225,7 @@ def point_order_issue(
     order = _point_order(staff, number)
 
     if order is None:
-        return _say("Заказ не найден в вашем пункте.", 404)
+        return staff.say("order_not_found_point", 404)
 
     try:
         result = warehouse.issue(
@@ -986,14 +1235,14 @@ def point_order_issue(
             ip=audit.client_ip(request),
         )
     except orders.WriteOffError:
-        return _say("Заказ не выдан: на складе нет товара под этот заказ — напишите складу.", 409)
+        return staff.say("no_stock", 409)
 
     if result == "changed":
-        return _say("Заказ уже не ждёт выдачи — обновите страницу.", 409)
+        return staff.say("err.changed", 409)
 
     fresh = _point_order(staff, number)
     assert fresh is not None
-    view = _point_view(fresh)
+    view = _point_view(staff, fresh)
 
     if result == "issued":
         _record(
@@ -1007,19 +1256,16 @@ def point_order_issue(
             changes={"before": {"status": orders.READY}, "after": {"status": orders.ISSUED}},
         )
 
-    messages = {
-        "issued": f"Заказ {order['number']} выдан.",
-        "wrong": "Код неверный — проверьте с покупателем.",
-        "locked": f"Слишком много неверных кодов: пауза {warehouse.CODE_LOCK_MINUTES} минут.",
-        "staff_limit": "Слишком много неверных кодов за час — подождите и проверьте номер заказа.",
-    }
-
     return _json(
         {
             "result": result,
             "attemptsLeft": view["attemptsLeft"],
             "lockedUntil": view["lockedUntil"],
-            "message": messages[result],
+            "message": staff.t(
+                f"staff.issue.{result}",
+                number=order["number"],
+                minutes=warehouse.CODE_LOCK_MINUTES,
+            ),
             "order": view,
         }
     )
@@ -1033,19 +1279,17 @@ def point_order_refuse(
     order = _point_order(staff, number)
 
     if order is None:
-        return _say("Заказ не найден в вашем пункте.", 404)
+        return staff.say("order_not_found_point", 404)
 
     reason = str(data.get("reason") or "").strip()[:300]
 
     if len(reason) < warehouse.MIN_REASON:
-        text = "Напишите причину отказа."
-
-        return _json({"message": text, "errors": {"reason": [text]}}, 422)
+        return staff.field("reason", "err.reason")
 
     after = warehouse.refuse(int(order["id"]), actor_user_id=staff.admin.id, reason=reason)
 
     if after is None:
-        return _say("Заказ уже не ждёт выдачи — обновите страницу.", 409)
+        return staff.say("err.changed", 409)
 
     _record(
         request,
@@ -1063,8 +1307,8 @@ def point_order_refuse(
 
     return _json(
         {
-            "message": f"Заказ {order['number']}: отказ при получении.",
-            "order": _point_view(fresh),
+            "message": staff.t("staff.done.refused", number=order["number"]),
+            "order": _point_view(staff, fresh),
         }
     )
 
@@ -1072,12 +1316,13 @@ def point_order_refuse(
 @_get(PICKUP_ABILITY, "point")
 def point_unclaimed(request: HttpRequest, staff: _Staff) -> HttpResponse:
     """
-    GET point/unclaimed — не забрали в срок и отказы: ещё в пункте (не
-    приняты складом обратно). ``returnBatch`` — номер возвратной партии,
-    если уже собрана.
+    GET point/unclaimed — заказы, которые ждут возврата на склад: не забрали
+    в срок (``expired``), отказ при получении (``refused``) и отменённые
+    администратором уже в пункте (``cancelled``); пока склад не принял их
+    обратно. ``returnBatch`` — номер возвратной партии, если уже собрана.
     """
     found = rows(
-        "select o.number, o.ready_at, o.cancel_reason, "
+        "select o.number, o.ready_at, o.places, o.pickup_outcome, "
         "(select s.number from market_shipment_orders so join market_shipments s "
         " on s.id = so.shipment_id where so.order_id = o.id and so.direction = 'to_warehouse') "
         " as batch, "
@@ -1085,7 +1330,8 @@ def point_unclaimed(request: HttpRequest, staff: _Staff) -> HttpResponse:
         " on s.id = so.shipment_id where so.order_id = o.id and so.direction = 'to_warehouse') "
         " as batch_status "
         "from market_orders o where o.pickup_point_id = %s and o.status = any(%s) "
-        "and o.ready_at is not null and o.issued_at is null order by o.ready_at, o.id limit 500",
+        "and o.ready_at is not null and o.issued_at is null and o.returned_at is null "
+        "order by o.ready_at, o.id limit 500",
         [staff.id, list(_CLOSED)],
     )
 
@@ -1094,10 +1340,11 @@ def point_unclaimed(request: HttpRequest, staff: _Staff) -> HttpResponse:
             "orders": [
                 {
                     "number": r["number"],
-                    "places": None,
-                    "reason": {"code": "refused", "text": "Отказ при получении"}
-                    if str(r["cancel_reason"] or "").startswith("отказ при получении")
-                    else {"code": "expired", "text": "Не забрали в срок"},
+                    "places": r["places"],
+                    "reason": {
+                        "code": _reason(r),
+                        "text": staff.t(f"staff.reason.{_reason(r)}"),
+                    },
                     "readyAt": _when(r["ready_at"]),
                     "returnBatch": r["batch"],
                 }
@@ -1121,9 +1368,7 @@ def point_returns_create(
     numbers = [_number(n) for n in raw if isinstance(n, str | int)] if isinstance(raw, list) else []
 
     if not numbers or len(numbers) > 500:
-        text = "Выберите заказы для возврата."
-
-        return _json({"message": text, "errors": {"orders": [text]}}, 422)
+        return staff.field("orders", "orders_required")
 
     found = rows(
         "select o.id, o.number, sh.warehouse_id from market_orders o "
@@ -1134,14 +1379,12 @@ def point_returns_create(
     )
 
     if len(found) != len(set(numbers)):
-        return _say("Заказ не найден в вашем пункте.", 404)
+        return staff.say("order_not_found_point", 404)
 
     stores = {int(r["warehouse_id"]) for r in found}
 
     if len(stores) != 1:
-        text = "Заказы пришли с разных складов — соберите отдельные партии."
-
-        return _json({"message": text, "errors": {"orders": [text]}}, 422)
+        return staff.field("orders", "mixed_warehouses")
 
     shipment_id, number, count = warehouse.shipment_create(
         stores.pop(),
@@ -1164,8 +1407,8 @@ def point_returns_create(
 
     return _json(
         {
-            "message": f"Возвратная партия {number} на склад: заказов {count}.",
-            "batch": next(iter(_batches("s.id = %s", [shipment_id], returns=True))),
+            "message": staff.t("staff.done.returns_created", number=number, count=count),
+            "batch": next(iter(_batches(staff, "s.id = %s", [shipment_id], returns=True))),
         },
         201,
     )
@@ -1202,5 +1445,129 @@ def point_cash(request: HttpRequest, staff: _Staff) -> HttpResponse:
                 for r in found
             ],
             "total": som(sum(amounts)) or 0,
+        }
+    )
+
+
+# ── Продавец: «Вывоз» (me/removals…) ────────────────────────────────
+
+
+def _seller(request: HttpRequest) -> tuple[dict[str, Any] | None, Context, HttpResponse | None]:
+    """Подтверждённый продавец — или отказ (гостю 401, не продавцу 403)."""
+    ctx = action(request, auth=False, throttle=20, throttle_prefix="market-removal")
+
+    if ctx.user is None:
+        return (
+            None,
+            ctx,
+            _json({"message": t("staff.login", ctx.locale), "login": ctx.url("/login")}, 401),
+        )
+
+    seller = sellers.approved_of_user(ctx.user)
+
+    if seller is None:
+        return None, ctx, _json({"message": t("seller.required", ctx.locale)}, 403)
+
+    return seller, ctx, None
+
+
+def _seller_refused(ctx: Context, refused: orders.OrderRefused) -> JsonResponse:
+    text = t(refused.key, ctx.locale, **refused.replace)
+    body: dict[str, Any] = {"message": text}
+
+    if refused.field:
+        body["errors"] = {refused.field: [text]}
+
+    return _json(body, refused.status)
+
+
+@form("GET")
+def my_removals(request: HttpRequest) -> HttpResponse:
+    """GET me/removals — свои заявки на вывоз со склада."""
+    seller, ctx, refused = _seller(request)
+
+    if refused is not None:
+        return refused
+
+    assert seller is not None
+
+    return _json({"removals": warehouse.removals("r.seller_id = %s", [seller["id"]], ctx.locale)})
+
+
+@form("GET")
+def my_removals_available(request: HttpRequest) -> HttpResponse:
+    """GET me/removals/available — что можно забрать: годное и брак по складам."""
+    seller, _, refused = _seller(request)
+
+    if refused is not None:
+        return refused
+
+    assert seller is not None
+
+    return _json({"available": warehouse.removal_available(seller)})
+
+
+@form()
+def my_removal_create(request: HttpRequest) -> HttpResponse:
+    """POST me/removals/create {warehouse, note?, items: [{variantId, kind, quantity}]}."""
+    seller, ctx, refused = _seller(request)
+
+    if refused is not None:
+        return refused
+
+    assert seller is not None and ctx.user is not None
+
+    try:
+        number = warehouse.removal_create(seller, int(ctx.user["id"]), input_of(request))
+    except orders.OrderRefused as refusal:
+        return _seller_refused(ctx, refusal)
+
+    return _json(
+        {
+            "message": t("removal.created", ctx.locale),
+            "removal": next(
+                iter(
+                    warehouse.removals(
+                        "r.number = %s and r.seller_id = %s", [number, seller["id"]], ctx.locale
+                    )
+                )
+            ),
+        },
+        201,
+    )
+
+
+@form()
+def my_removal_cancel(request: HttpRequest, number: str) -> HttpResponse:
+    """POST me/removals/<номер>/cancel — отозвать, пока склад не собрал."""
+    seller, ctx, refused = _seller(request)
+
+    if refused is not None:
+        return refused
+
+    assert seller is not None
+
+    if not warehouse.removals(
+        "r.number = %s and r.seller_id = %s", [_number(number), seller["id"]]
+    ):
+        return _json({"message": t("removal.not_found", ctx.locale)}, 404)
+
+    try:
+        warehouse.removal_cancel(seller, number)
+    except orders.OrderRefused as refusal:
+        return _seller_refused(ctx, refusal)
+
+    return _json(
+        {
+            "message": t("removal.cancelled", ctx.locale),
+            "removal": next(
+                iter(
+                    warehouse.removals(
+                        "r.number = %s and r.seller_id = %s",
+                        [_number(number), seller["id"]],
+                        ctx.locale,
+                    )
+                )
+            ),
         }
     )
