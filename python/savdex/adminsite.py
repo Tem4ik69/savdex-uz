@@ -187,6 +187,8 @@ ICONS = {
     "market.Supply": "clipboard-document-list",
     "market.Shipment": "arrow-path",
     "market.StockMovement": "document-text",
+    "market.Writeoff": "exclamation-triangle",
+    "market.Removal": "arrow-uturn-left",
     "market.PointOrder": "check-circle",
     "market.PointShipment": "arrow-path",
     "market.SellerBalance": "banknotes",
@@ -435,7 +437,13 @@ MENU_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "market_stock",
         "Склад маркетплейса",
-        ("market.supply", "market.shipment", "market.stockmovement"),
+        (
+            "market.supply",
+            "market.shipment",
+            "market.stockmovement",
+            "market.writeoff",
+            "market.removal",
+        ),
     ),
     # Пункт выдачи (warehouse_admin.py): роль «Пункт выдачи маркетплейса»
     ("market_pickup", "Пункт выдачи", ("market.pointorder", "market.pointshipment")),

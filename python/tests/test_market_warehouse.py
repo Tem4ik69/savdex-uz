@@ -27,6 +27,11 @@ pytestmark = нужна_база
 
 @pytest.fixture(scope="module")
 def склад() -> dict[str, Any]:
+    return подготовить_склад()
+
+
+def подготовить_склад() -> dict[str, Any]:
+    """Чистая база: два продавца с товарами, склад, два пункта, сотрудник склада."""
     sql(
         "do $$ begin if not exists (select from pg_roles where rolname = 'savdex_django') "
         "then create role savdex_django; end if; end $$"

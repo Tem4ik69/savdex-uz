@@ -180,6 +180,10 @@ STAGES: tuple[Stage, ...] = (
             "market_shipments",
             "market_shipment_orders",
             "market_stock_movements",
+            "market_warehouse_defects",
+            "market_writeoffs",
+            "market_removals",
+            "market_removal_items",
         ),
     ),
     Stage(

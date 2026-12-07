@@ -90,10 +90,16 @@ KINDS: dict[str, tuple[str, int]] = {
     "writeoff": ("Списание", -1),
     "return_to_seller": ("Вывоз продавцу", -1),
     "adjust": ("Инвентаризация", 0),
+    "to_defect": ("Перевод в брак", 1),
 }
 
-#: Что сотрудник склада записывает руками — всегда с причиной
-MANUAL_KINDS = ("writeoff", "return_to_seller", "adjust")
+#: Что сотрудник склада записывает руками — всегда с причиной. Списание и
+#: вывоз продавцу — только по заявкам (writeoff_request, removal_*):
+#: списание подтверждает второй человек (миграция 2026_12_07_100000)
+MANUAL_KINDS = ("adjust", "to_defect")
+
+#: Сорт товара на складе: годное (к продаже) и брак (отдельный остаток)
+GRADES: dict[str, str] = {"good": "Годное", "defect": "Брак"}
 
 # ── Пределы ─────────────────────────────────────────────────────────
 
@@ -123,7 +129,16 @@ UNCLAIMED_DEFAULT = 7
 
 
 class WarehouseError(Exception):
-    """Отказ сотруднику склада или пункта — текст по-русски для админки."""
+    """
+    Отказ сотруднику склада или пункта: текст по-русски (админка) и ключ
+    словаря ``market.staff.<key>`` с подстановками — для экранов на языке
+    сотрудника (savdex/market/staff_api.py). Без ключа — русский текст.
+    """
+
+    def __init__(self, text: str, key: str | None = None, **replace: object) -> None:
+        super().__init__(text)
+        self.key = key
+        self.replace = replace
 
 
 def unclaimed_days() -> int:
@@ -250,9 +265,15 @@ def move(
     reason: str | None = None,
     order_id: int | None = None,
     supply_item_id: int | None = None,
+    grade: str = "good",
+    writeoff_id: int | None = None,
+    removal_item_id: int | None = None,
 ) -> int:
     """
-    Записать движение остатка. quantity — со знаком: плюс — пришло, минус —
+    Записать движение остатка. grade — годное или брак (отдельный остаток;
+    «в брак» — годное −, брак +); writeoff_id, removal_item_id — заявка,
+    по которой списание или вывоз (их сверяет триггер базы). quantity — со
+    знаком: плюс — пришло, минус —
     ушло. Остаток склада и варианта двигает триггер базы; сводка товара —
     здесь, заново. Строка товара блокируется раньше варианта (порядок
     блокировок — как у заказа). Не в минус, не ниже резерва — иначе
@@ -260,6 +281,9 @@ def move(
     """
     if kind not in KINDS:
         raise ValueError(f"неизвестное движение {kind}")
+
+    if grade not in GRADES:
+        raise ValueError(f"неизвестный сорт {grade}")
 
     sign = KINDS[kind][1]
 
@@ -272,7 +296,7 @@ def move(
     variant = one("select product_id from market_product_variants where id = %s", [variant_id])
 
     if variant is None:
-        raise WarehouseError("Такого варианта товара нет.")
+        raise WarehouseError("Такого варианта товара нет.", "err.no_variant")
 
     product_id = int(variant["product_id"])
 
@@ -281,16 +305,20 @@ def move(
             orders._lock_products([product_id])
             movement = write(
                 "insert into market_stock_movements (warehouse_id, variant_id, product_id, kind, "
-                "quantity, supply_item_id, order_id, reason, actor_user_id, created_at) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                "quantity, grade, supply_item_id, order_id, writeoff_id, removal_item_id, "
+                "reason, actor_user_id, created_at) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
                 [
                     warehouse_id,
                     variant_id,
                     product_id,
                     kind,
                     quantity,
+                    grade,
                     supply_item_id,
                     order_id,
+                    writeoff_id,
+                    removal_item_id,
                     (reason or "").strip()[:500] or None,
                     actor_user_id,
                     now(),
@@ -310,7 +338,9 @@ def move(
         )
 
         raise WarehouseError(
-            "Движение не записано: на складе меньше, чем списывается, или товар отложен под заказы."
+            "Движение не записано: на складе меньше, чем списывается, или товар "
+            "отложен под заказы.",
+            "err.not_enough",
         ) from error
 
     return int(movement)
@@ -324,41 +354,46 @@ def manual_move(
     reason: str,
     *,
     actor_user_id: int,
-    confirmed: bool = False,
 ) -> int:
     """
-    Списание, вывоз продавцу (quantity — сколько штук, положительное) и
-    инвентаризация (± — на сколько поправить). Причина — обязательна.
-    Списание — только с подтверждением администратора (``confirmed``;
-    решение Тимура 23.11, №7): пока заявки на списание в схеме нет,
-    списывает сам администратор.
+    Инвентаризация (± — на сколько поправить годное) и перевод годного в
+    брак (quantity — сколько штук, положительное). Причина — обязательна.
+    Списание и вывоз продавцу — только заявками (request_writeoff,
+    removal_create): списание подтверждает второй человек.
     """
     if kind not in MANUAL_KINDS:
-        raise WarehouseError("Руками — только списание, вывоз продавцу и инвентаризация.")
-
-    if kind == "writeoff" and not confirmed:
         raise WarehouseError(
-            "Списание подтверждает администратор маркетплейса: передайте ему, что и почему."
+            "Руками — только инвентаризация и перевод в брак; списание и вывоз — заявкой.",
+            "err.manual_kind",
         )
 
     text = (reason or "").strip()
 
     if len(text) < MIN_REASON:
-        raise WarehouseError("Напишите причину движения.")
+        raise WarehouseError("Напишите причину движения.", "err.reason")
 
     if not quantity:
-        raise WarehouseError("Количество — не ноль.")
+        raise WarehouseError("Количество — не ноль.", "err.quantity", max=MAX_SUPPLY_QUANTITY)
 
-    if kind in ("writeoff", "return_to_seller"):
-        if quantity < 0:
-            raise WarehouseError("Сколько штук списать — положительным числом.")
-
-        quantity = -quantity
+    if kind == "to_defect" and quantity < 0:
+        raise WarehouseError(
+            "Сколько штук в брак — положительным числом.", "err.quantity", max=MAX_SUPPLY_QUANTITY
+        )
 
     if abs(quantity) > MAX_SUPPLY_QUANTITY:
-        raise WarehouseError(f"Не больше {MAX_SUPPLY_QUANTITY} шт. за раз.")
+        raise WarehouseError(
+            f"Не больше {MAX_SUPPLY_QUANTITY} шт. за раз.", "err.quantity", max=MAX_SUPPLY_QUANTITY
+        )
 
-    return move(warehouse_id, variant_id, kind, quantity, actor_user_id=actor_user_id, reason=text)
+    return move(
+        warehouse_id,
+        variant_id,
+        kind,
+        quantity,
+        actor_user_id=actor_user_id,
+        reason=text,
+        grade="defect" if kind == "to_defect" else "good",
+    )
 
 
 def warehouse_stock(variant_id: int) -> list[dict[str, Any]]:
@@ -513,8 +548,8 @@ def supply_update(seller: Mapping[str, Any], number: str, data: Mapping[str, Any
     """
     Изменить поставку до приёмки (черновик или отправленную): ожидаемая
     дата, комментарий и строки {items: [{variantId, quantity}]}. Количество
-    — меняется, новые варианты — добавляются; убрать строку нельзя (у роли
-    сайта нет удаления строк поставки) — 422, отмените и заведите заново.
+    — меняется, новые варианты — добавляются, строки, которых нет в списке,
+    — удаляются (до приёмки удаление разрешает триггер базы).
     """
     with transaction.atomic():
         found = _seller_supply(seller, number)
@@ -537,8 +572,8 @@ def supply_update(seller: Mapping[str, Any], number: str, data: Mapping[str, Any
             )
         }
 
-        if set(current) - set(lines):
-            raise orders.OrderRefused("supply.cannot_remove", 422, field="items")
+        for variant_id in sorted(set(current) - set(lines)):
+            write("delete from market_supply_items where id = %s", [current[variant_id]])
 
         for variant_id, quantity in sorted(lines.items()):
             if variant_id in current:
@@ -700,7 +735,7 @@ def supply_receive(
         )
 
         if supply is None or supply["status"] != "submitted":
-            raise WarehouseError("Поставка уже не ждёт приёмки — обновите страницу.")
+            raise WarehouseError("Поставка уже не ждёт приёмки — обновите страницу.", "err.changed")
 
         items = rows(
             "select id, variant_id, quantity_declared from market_supply_items "
@@ -709,16 +744,20 @@ def supply_receive(
         )
 
         if set(counts) != {int(item["id"]) for item in items}:
-            raise WarehouseError("Укажите принятое и брак по каждой строке поставки.")
+            raise WarehouseError("Укажите принятое и брак по каждой строке поставки.", "err.lines")
 
         for item in items:
             accepted, defect = counts[int(item["id"])]
 
             if accepted < 0 or defect < 0:
-                raise WarehouseError("Принято и брак — не меньше нуля.")
+                raise WarehouseError("Принято и брак — не меньше нуля.", "err.lines")
 
             if accepted > MAX_SUPPLY_QUANTITY or defect > MAX_SUPPLY_QUANTITY:
-                raise WarehouseError(f"Не больше {MAX_SUPPLY_QUANTITY} шт. в строке.")
+                raise WarehouseError(
+                    f"Не больше {MAX_SUPPLY_QUANTITY} шт. в строке.",
+                    "err.quantity",
+                    max=MAX_SUPPLY_QUANTITY,
+                )
 
         for item in items:
             accepted, defect = counts[int(item["id"])]
@@ -736,18 +775,22 @@ def supply_receive(
         total = 0
 
         for item in items:
-            accepted = counts[int(item["id"])][0]
+            accepted, defect = counts[int(item["id"])]
 
-            if accepted:
-                move(
-                    int(supply["warehouse_id"]),
-                    int(item["variant_id"]),
-                    "receipt",
-                    accepted,
-                    actor_user_id=actor_user_id,
-                    supply_item_id=int(item["id"]),
-                )
-                total += accepted
+            # Годное — в остаток, брак — в остаток брака (ждёт вывоза продавцом)
+            for grade, quantity in (("good", accepted), ("defect", defect)):
+                if quantity:
+                    move(
+                        int(supply["warehouse_id"]),
+                        int(item["variant_id"]),
+                        "receipt",
+                        quantity,
+                        actor_user_id=actor_user_id,
+                        supply_item_id=int(item["id"]),
+                        grade=grade,
+                    )
+
+            total += accepted
 
     log.info("market.supply.received id=%s accepted=%s", supply_id, total)
 
@@ -759,14 +802,18 @@ def supply_reject(supply_id: int, reason: str, *, actor_user_id: int) -> None:
     text = (reason or "").strip()
 
     if len(text) < MIN_REJECT_REASON:
-        raise WarehouseError(f"Напишите причину — не короче {MIN_REJECT_REASON} знаков.")
+        raise WarehouseError(
+            f"Напишите причину — не короче {MIN_REJECT_REASON} знаков.",
+            "err.reject_reason",
+            min=MIN_REJECT_REASON,
+        )
 
     if not write(
         "update market_supplies set status = 'rejected', rejected_at = %s, reject_reason = %s, "
         "updated_at = %s where id = %s and status = 'submitted'",
         [now(), text[:1000], now(), supply_id],
     ):
-        raise WarehouseError("Поставка уже не ждёт приёмки — обновите страницу.")
+        raise WarehouseError("Поставка уже не ждёт приёмки — обновите страницу.", "err.changed")
 
     log.info("market.supply.rejected id=%s by=%s", supply_id, actor_user_id)
 
@@ -792,7 +839,7 @@ def _candidates(warehouse_id: int, point_id: int, direction: str) -> list[int]:
                 " and coalesce((select s.quantity from market_warehouse_stock s "
                 "  where s.warehouse_id = %s and s.variant_id = i.variant_id), 0) < i.quantity) "
                 "order by o.id",
-                [point_id, orders.ASSEMBLING, warehouse_id],
+                [point_id, orders.ASSEMBLED, warehouse_id],
             )
         ]
 
@@ -828,21 +875,23 @@ def shipment_create(
     заказов).
     """
     if direction not in DIRECTIONS:
-        raise WarehouseError("Неизвестное направление отгрузки.")
+        raise WarehouseError("Неизвестное направление отгрузки.", "err.changed")
 
     with transaction.atomic():
         # Две отгрузки в одно время не делят заказы: блокировка пункта
         if one("select id from market_pickup_points where id = %s for update", [point_id]) is None:
-            raise WarehouseError("Такого пункта выдачи нет.")
+            raise WarehouseError("Такого пункта выдачи нет.", "err.no_point")
 
         if one("select id from market_warehouses where id = %s", [warehouse_id]) is None:
-            raise WarehouseError("Такого склада нет.")
+            raise WarehouseError("Такого склада нет.", "err.no_warehouse")
 
         found = _candidates(warehouse_id, point_id, direction)
 
         if only is not None:
             if not only or set(only) - set(found):
-                raise WarehouseError("Эти заказы сейчас нельзя отправить — обновите список.")
+                raise WarehouseError(
+                    "Эти заказы сейчас нельзя отправить — обновите список.", "err.cannot_send"
+                )
 
             found = [order_id for order_id in found if order_id in set(only)]
 
@@ -850,7 +899,8 @@ def shipment_create(
             raise WarehouseError(
                 "Отправлять нечего: нет собранных заказов этого пункта с товаром на складе."
                 if direction == "to_point"
-                else "Отправлять нечего: невостребованных заказов в пункте нет."
+                else "Отправлять нечего: невостребованных заказов в пункте нет.",
+                "err.nothing_to_send",
             )
 
         shipment_id, number = _insert_numbered(
@@ -880,7 +930,7 @@ def _shipment(shipment_id: int) -> dict[str, Any]:
     )
 
     if found is None:
-        raise WarehouseError("Такой отгрузки нет.")
+        raise WarehouseError("Такой отгрузки нет.", "err.no_batch")
 
     return found
 
@@ -898,13 +948,13 @@ def shipment_remove(shipment_id: int, order_id: int) -> None:
     """Убрать заказ из собираемой отгрузки (он поедет следующей)."""
     with transaction.atomic():
         if _shipment(shipment_id)["status"] != "assembling":
-            raise WarehouseError("Отгрузка уже уехала — состав не меняется.")
+            raise WarehouseError("Отгрузка уже уехала — состав не меняется.", "err.changed")
 
         if not write(
             "delete from market_shipment_orders where shipment_id = %s and order_id = %s",
             [shipment_id, order_id],
         ):
-            raise WarehouseError("Этого заказа в отгрузке уже нет.")
+            raise WarehouseError("Этого заказа в отгрузке уже нет.", "err.changed")
 
 
 def shipment_cancel(shipment_id: int, *, actor_user_id: int) -> None:
@@ -915,7 +965,9 @@ def shipment_cancel(shipment_id: int, *, actor_user_id: int) -> None:
             "where id = %s and status = 'assembling'",
             [now(), now(), shipment_id],
         ):
-            raise WarehouseError("Отгрузка уже уехала или отменена — обновите страницу.")
+            raise WarehouseError(
+                "Отгрузка уже уехала или отменена — обновите страницу.", "err.changed"
+            )
 
         write("delete from market_shipment_orders where shipment_id = %s", [shipment_id])
 
@@ -924,7 +976,7 @@ def shipment_cancel(shipment_id: int, *, actor_user_id: int) -> None:
 
 def shipment_ship(shipment_id: int, *, actor_user_id: int) -> int:
     """
-    Отгрузка уехала. В пункт: каждый заказ «собирается» → «в пути»; заказ,
+    Отгрузка уехала. В пункт: каждый заказ «собран» → «в пути»; заказ,
     который тем временем отменили, из отгрузки убирается. Пусто — отказ.
     Возвращает, сколько заказов уехало.
     """
@@ -932,15 +984,17 @@ def shipment_ship(shipment_id: int, *, actor_user_id: int) -> int:
         shipment = _shipment(shipment_id)
 
         if shipment["status"] != "assembling":
-            raise WarehouseError("Отгрузка уже уехала или отменена — обновите страницу.")
+            raise WarehouseError(
+                "Отгрузка уже уехала или отменена — обновите страницу.", "err.changed"
+            )
 
         moved = 0
 
         for order in shipment_orders(shipment_id):
             if shipment["direction"] == "to_point":
-                ok = order["status"] == orders.ASSEMBLING and orders.transition(
+                ok = order["status"] == orders.ASSEMBLED and orders.transition(
                     int(order["id"]),
-                    orders.ASSEMBLING,
+                    orders.ASSEMBLED,
                     orders.IN_TRANSIT,
                     actor="staff",
                     actor_user_id=actor_user_id,
@@ -966,7 +1020,9 @@ def shipment_ship(shipment_id: int, *, actor_user_id: int) -> int:
                 )
 
         if not moved:
-            raise WarehouseError("В отгрузке не осталось заказов, которые можно отправить.")
+            raise WarehouseError(
+                "В отгрузке не осталось заказов, которые можно отправить.", "err.cannot_send"
+            )
 
         write(
             "update market_shipments set status = 'in_transit', shipped_at = %s, shipped_by = %s, "
@@ -980,7 +1036,11 @@ def shipment_ship(shipment_id: int, *, actor_user_id: int) -> int:
 
 
 def shipment_deliver(
-    shipment_id: int, *, actor_user_id: int, problems: Mapping[int, str] | None = None
+    shipment_id: int,
+    *,
+    actor_user_id: int,
+    problems: Mapping[int, str] | None = None,
+    defects: Mapping[int, Mapping[int, int]] | None = None,
 ) -> int:
     """
     Отгрузку приняли на месте. В пункт: заказы «в пути» → «можно забрать»,
@@ -991,9 +1051,14 @@ def shipment_deliver(
     повреждён; ТЗ «Склад маркетплейса», раздел 6): заказ → пометка. Они
     остаются «в пути» с пометкой в истории — решает администратор.
     Заказ не из этой отгрузки — WarehouseError.
+
+    ``defects`` — на складе, при возврате: заказ → {вариант: сколько брака};
+    брак переводится из годного в брак движением «to_defect» по заказу.
+    Вернувшиеся заказы с отказом или невыкупом получают ``returned_at``.
     """
     ready: list[int] = []
     problems = dict(problems or {})
+    defects = {int(k): dict(v) for k, v in (defects or {}).items()}
 
     with transaction.atomic():
         shipment = _shipment(shipment_id)
@@ -1003,17 +1068,22 @@ def shipment_deliver(
             "delivered_by = %s, updated_at = %s where id = %s and status = 'in_transit'",
             [now(), actor_user_id, now(), shipment_id],
         ):
-            raise WarehouseError("Отгрузка не в пути — обновите страницу.")
+            raise WarehouseError("Отгрузка не в пути — обновите страницу.", "err.changed")
 
         inside = shipment_orders(shipment_id)
 
-        if set(problems) - {int(order["id"]) for order in inside}:
-            raise WarehouseError("Проблемный заказ — не из этой партии.")
+        if (set(problems) | set(defects)) - {int(order["id"]) for order in inside}:
+            raise WarehouseError("Заказ — не из этой партии.", "err.not_in_batch")
 
         for order in inside:
             order_id = int(order["id"])
 
             if order_id in problems:
+                write(
+                    "update market_shipment_orders set problem = %s "
+                    "where shipment_id = %s and order_id = %s",
+                    [problems[order_id] or "без пометки", shipment_id, order_id],
+                )
                 orders.note(
                     order_id,
                     f"отгрузка {shipment['number']}: проблема при приёмке — "
@@ -1025,6 +1095,22 @@ def shipment_deliver(
                 continue
 
             if shipment["direction"] == "to_warehouse":
+                _return_defects(
+                    int(shipment["warehouse_id"]),
+                    order_id,
+                    defects.get(order_id, {}),
+                    actor_user_id,
+                )
+                write(
+                    "update market_shipment_orders set accepted_at = %s "
+                    "where shipment_id = %s and order_id = %s",
+                    [now(), shipment_id, order_id],
+                )
+                write(
+                    "update market_orders set returned_at = %s "
+                    "where id = %s and pickup_outcome is not null and returned_at is null",
+                    [now(), order_id],
+                )
                 orders.note(
                     order_id,
                     f"отгрузка {shipment['number']}: товар вернулся на склад",
@@ -1045,6 +1131,11 @@ def shipment_deliver(
             ):
                 moment = now()
                 write(
+                    "update market_shipment_orders set accepted_at = %s "
+                    "where shipment_id = %s and order_id = %s",
+                    [moment, shipment_id, order_id],
+                )
+                write(
                     "update market_orders set ready_at = %s, pickup_code_hash = %s, "
                     "pickup_code_attempts = 0, pickup_code_locked_until = null where id = %s",
                     [moment, _code_hash(order_id, pickup_code(order_id, moment)), order_id],
@@ -1058,6 +1149,38 @@ def shipment_deliver(
     log.info("market.shipment.delivered id=%s orders=%s", shipment_id, len(ready))
 
     return len(ready)
+
+
+def _return_defects(
+    warehouse_id: int, order_id: int, lines: Mapping[int, int], actor_user_id: int
+) -> None:
+    """Брак в возврате из пункта: годное → брак, по позиции заказа и не больше её."""
+    if not lines:
+        return
+
+    items = {
+        int(r["variant_id"]): int(r["quantity"])
+        for r in rows(
+            "select variant_id, quantity from market_order_items where order_id = %s", [order_id]
+        )
+    }
+
+    for variant_id, quantity in sorted(lines.items()):
+        if variant_id not in items or not 0 <= quantity <= items[variant_id]:
+            raise WarehouseError(
+                "Брак — только по позициям заказа и не больше их количества.", "err.defect_line"
+            )
+
+        if quantity:
+            move(
+                warehouse_id,
+                variant_id,
+                "to_defect",
+                quantity,
+                actor_user_id=actor_user_id,
+                order_id=order_id,
+                grade="defect",
+            )
 
 
 # ── Код выдачи ──────────────────────────────────────────────────────
@@ -1153,6 +1276,10 @@ def issue(order_id: int, code: str, *, actor_user_id: int, ip: str | None = None
     entered = _DIGITS.sub("", code or "")[: CODE_DIGITS + 2]
 
     with transaction.atomic():
+        # Попытки одного сотрудника — по очереди (замок до конца транзакции):
+        # предел считается по уже записанным неудачам
+        _lock_staff(actor_user_id)
+
         if _staff_wrong_count(actor_user_id) >= STAFF_WRONG_PER_HOUR:
             _journal_failure(order_id, actor_user_id, "staff_limit", ip)
 
@@ -1242,6 +1369,15 @@ def unlock_code(order_id: int, *, actor_user_id: int) -> bool:
     return done
 
 
+#: Ключ замка попыток сотрудника (pg_advisory_xact_lock с номером сотрудника)
+_STAFF_LOCK = "market-pickup-staff"
+
+
+def _lock_staff(actor_user_id: int) -> None:
+    """Замок сотрудника пункта на время транзакции ввода кода (pg_advisory_xact_lock)."""
+    rows("select pg_advisory_xact_lock(hashtextextended(%s, %s))", [_STAFF_LOCK, actor_user_id])
+
+
 def _staff_wrong_count(actor_user_id: int) -> int:
     """Неудачных вводов кода у сотрудника за последний час — по журналу действий."""
     since = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
@@ -1315,6 +1451,8 @@ def refuse(order_id: int, *, actor_user_id: int, reason: str | None = None) -> s
             note=f"отказ при получении: {reason}"[:500] if reason else "отказ при получении",
         ):
             return None
+
+        _outcome(order_id, "refused")
 
     log.info("market.pickup.refused order=%s by=%s", order_id, actor_user_id)
 
@@ -1392,6 +1530,15 @@ def _notify_ready(order_id: int) -> None:
 # ── Невостребованные ────────────────────────────────────────────────
 
 
+def _outcome(order_id: int, outcome: str) -> None:
+    """Чем кончилось в пункте (refused — отказ, unclaimed — не забрали): путь товара назад."""
+    write(
+        "update market_orders set pickup_outcome = %s, pickup_outcome_at = %s "
+        "where id = %s and pickup_outcome is null",
+        [outcome, now(), order_id],
+    )
+
+
 def expire_unclaimed(days: int | None = None, moment: datetime | None = None) -> int:
     """
     Заказы «можно забрать», пришедшие в пункт больше N дней назад, —
@@ -1423,9 +1570,487 @@ def expire_unclaimed(days: int | None = None, moment: datetime | None = None) ->
             target = orders.REFUND_PENDING if order["paid_at"] is not None else orders.CANCELLED
 
             if orders._close(order, target, actor="system", note=note):
+                _outcome(int(order["id"]), "unclaimed")
                 done += 1
 
     if done:
         log.info("market.order.unclaimed count=%s", done)
 
     return done
+
+
+# ── Заявки на списание (два человека) ───────────────────────────────
+
+WRITEOFF_STATUSES: dict[str, str] = {
+    "requested": "Ждёт подтверждения",
+    "approved": "Списано",
+    "rejected": "Отказ",
+    "cancelled": "Отозвана",
+}
+
+
+def _available(warehouse_id: int, variant_id: int, grade: str) -> int:
+    """
+    Сколько можно забрать со склада: брак — весь остаток брака; годное —
+    остаток склада, но не то, что отложено под заказы (резерв варианта
+    общий на все склады — пока склад один, это точно).
+    """
+    if grade == "defect":
+        found = one(
+            "select quantity from market_warehouse_defects "
+            "where warehouse_id = %s and variant_id = %s",
+            [warehouse_id, variant_id],
+        )
+
+        return int(found["quantity"]) if found else 0
+
+    found = one(
+        "select least(coalesce((select s.quantity from market_warehouse_stock s "
+        " where s.warehouse_id = %s and s.variant_id = v.id), 0), v.stock - v.reserved) as n "
+        "from market_product_variants v where v.id = %s",
+        [warehouse_id, variant_id],
+    )
+
+    return max(0, int(found["n"])) if found else 0
+
+
+def request_writeoff(
+    warehouse_id: int,
+    variant_id: int,
+    grade: str,
+    quantity: int,
+    reason: str,
+    *,
+    actor_user_id: int,
+) -> tuple[int, str]:
+    """
+    Заявка на списание (брак, порча, утеря): склад подаёт, администратор —
+    не автор — подтверждает (decide_writeoff). Остаток не трогает, пока не
+    подтвердили. Возвращает (id, номер).
+    """
+    text = (reason or "").strip()
+
+    if grade not in GRADES:
+        raise WarehouseError("Укажите: годное или брак.", "err.grade")
+
+    if (
+        isinstance(quantity, bool)
+        or not isinstance(quantity, int)
+        or not 1 <= quantity <= MAX_SUPPLY_QUANTITY
+    ):
+        raise WarehouseError(
+            f"Количество — от 1 до {MAX_SUPPLY_QUANTITY}.", "err.quantity", max=MAX_SUPPLY_QUANTITY
+        )
+
+    if len(text) < MIN_REASON:
+        raise WarehouseError("Напишите причину списания.", "err.reason")
+
+    variant = one("select product_id from market_product_variants where id = %s", [variant_id])
+
+    if variant is None:
+        raise WarehouseError("Такого варианта товара нет.", "err.no_variant")
+
+    if quantity > _available(warehouse_id, variant_id, grade):
+        raise WarehouseError("Столько нет на складе (или отложено под заказы).", "err.not_enough")
+
+    with transaction.atomic():
+        writeoff_id, number = _insert_numbered(
+            "insert into market_writeoffs (number, warehouse_id, variant_id, product_id, grade, "
+            "quantity, reason, status, requested_by, created_at, updated_at) "
+            "values (%s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s)",
+            [
+                warehouse_id,
+                variant_id,
+                int(variant["product_id"]),
+                grade,
+                quantity,
+                text[:1000],
+                actor_user_id,
+                now(),
+                now(),
+            ],
+        )
+
+    log.info("market.writeoff.requested id=%s qty=%s %s", writeoff_id, quantity, grade)
+
+    return writeoff_id, number
+
+
+def decide_writeoff(
+    writeoff_id: int,
+    approve: bool,
+    *,
+    actor_user_id: int,
+    reject_reason: str | None = None,
+) -> str:
+    """
+    Решение по заявке на списание — только не автор (это держит и база).
+    Подтверждено — движение «writeoff» ровно на количество заявки, сразу;
+    не хватило остатка — WarehouseError, ничего не записано. Отказ — с
+    причиной. Возвращает новый статус.
+    """
+    with transaction.atomic():
+        found = one(
+            "select id, warehouse_id, variant_id, grade, quantity, status, requested_by "
+            "from market_writeoffs where id = %s for update",
+            [writeoff_id],
+        )
+
+        if found is None or found["status"] != "requested":
+            raise WarehouseError("Заявка уже решена — обновите страницу.", "err.changed")
+
+        if int(found["requested_by"]) == actor_user_id:
+            raise WarehouseError(
+                "Свою заявку подтверждает другой человек — администратор.", "err.two_people"
+            )
+
+        if approve:
+            write(
+                "update market_writeoffs set status = 'approved', decided_by = %s, "
+                "decided_at = %s, updated_at = %s where id = %s and status = 'requested'",
+                [actor_user_id, now(), now(), writeoff_id],
+            )
+            move(
+                int(found["warehouse_id"]),
+                int(found["variant_id"]),
+                "writeoff",
+                -int(found["quantity"]),
+                actor_user_id=actor_user_id,
+                grade=str(found["grade"]),
+                writeoff_id=writeoff_id,
+            )
+
+            return "approved"
+
+        text = (reject_reason or "").strip()
+
+        if len(text) < MIN_REJECT_REASON:
+            raise WarehouseError(
+                f"Напишите причину отказа — не короче {MIN_REJECT_REASON} знаков.",
+                "err.reject_reason",
+                min=MIN_REJECT_REASON,
+            )
+
+        write(
+            "update market_writeoffs set status = 'rejected', decided_by = %s, decided_at = %s, "
+            "reject_reason = %s, updated_at = %s where id = %s and status = 'requested'",
+            [actor_user_id, now(), text[:1000], now(), writeoff_id],
+        )
+
+        return "rejected"
+
+
+def cancel_writeoff(writeoff_id: int, *, actor_user_id: int) -> None:
+    """Автор отзывает свою заявку, пока её не решили."""
+    if not write(
+        "update market_writeoffs set status = 'cancelled', updated_at = %s "
+        "where id = %s and status = 'requested' and requested_by = %s",
+        [now(), writeoff_id, actor_user_id],
+    ):
+        raise WarehouseError("Заявку уже решили или она не ваша.", "err.changed")
+
+
+# ── Вывоз продавцу ──────────────────────────────────────────────────
+
+REMOVAL_STATUSES: dict[str, str] = {
+    "requested": "Ждёт сборки на складе",
+    "ready": "Собран, ждёт продавца",
+    "done": "Вывезен",
+    "cancelled": "Отменён",
+}
+
+#: Строк в заявке на вывоз
+MAX_REMOVAL_LINES = 100
+
+
+def _requested_open(warehouse_id: int, variant_id: int, grade: str) -> int:
+    """Сколько уже заявлено к вывозу и ещё не собрано (не ушло со склада)."""
+    found = one(
+        "select coalesce(sum(i.quantity), 0) as n from market_removal_items i "
+        "join market_removals r on r.id = i.removal_id where r.warehouse_id = %s "
+        "and r.status = 'requested' and i.variant_id = %s and i.grade = %s",
+        [warehouse_id, variant_id, grade],
+    )
+
+    return int(found["n"]) if found else 0
+
+
+def removal_available(seller: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """
+    Что продавец может забрать со склада: по складам и вариантам — годное
+    (без резерва под заказы) и брак, за вычетом уже заявленного к вывозу.
+    """
+    found = rows(
+        "select w.id as warehouse_id, w.code, w.name, w.address, v.id as variant_id, p.title, "
+        "v.options, v.sku from market_warehouses w "
+        "join market_product_variants v on true join market_products p on p.id = v.product_id "
+        "where p.seller_id = %s and (exists (select from market_warehouse_stock s "
+        " where s.warehouse_id = w.id and s.variant_id = v.id and s.quantity > 0) "
+        " or exists (select from market_warehouse_defects d where d.warehouse_id = w.id "
+        " and d.variant_id = v.id and d.quantity > 0)) "
+        "order by w.sort, w.id, p.title, v.sort, v.id",
+        [seller["id"]],
+    )
+    places: dict[int, dict[str, Any]] = {}
+
+    for r in found:
+        wid, vid = int(r["warehouse_id"]), int(r["variant_id"])
+        good = max(0, _available(wid, vid, "good") - _requested_open(wid, vid, "good"))
+        defect = max(0, _available(wid, vid, "defect") - _requested_open(wid, vid, "defect"))
+
+        if not good and not defect:
+            continue
+
+        place = places.setdefault(
+            wid,
+            {
+                "warehouse": {"code": r["code"], "name": r["name"], "address": r["address"]},
+                "items": [],
+            },
+        )
+        place["items"].append(
+            {
+                "variantId": vid,
+                "title": r["title"],
+                "options": ", ".join(
+                    str(v) for k, v in (r["options"] or {}).items() if not str(k).startswith("_")
+                ),
+                "sku": r["sku"],
+                "cell": None,
+                "quantity": good + defect,
+                "good": good,
+                "defect": defect,
+            }
+        )
+
+    return list(places.values())
+
+
+def removal_create(seller: Mapping[str, Any], user_id: int, data: Mapping[str, Any]) -> str:
+    """
+    Заявка на вывоз: {warehouse, note?, items: [{variantId, kind: good |
+    defect, quantity}]}. Только свои товары и не больше, чем можно забрать.
+    Отказ — OrderRefused (422 с полем). Возвращает номер.
+    """
+    code = str(data.get("warehouse") or "").strip().lower()[:32]
+    place = one("select id from market_warehouses where code = %s", [code]) if code else None
+
+    if place is None:
+        raise orders.OrderRefused("removal.warehouse", 422, field="warehouse")
+
+    raw = data.get("items")
+
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_REMOVAL_LINES:
+        raise orders.OrderRefused(
+            "removal.items", 422, field="items", replace={"max": MAX_REMOVAL_LINES}
+        )
+
+    lines: dict[tuple[int, str], int] = {}
+
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise orders.OrderRefused(
+                "removal.items", 422, field="items", replace={"max": MAX_REMOVAL_LINES}
+            )
+
+        variant = _count(item.get("variantId"))
+        grade = str(item.get("kind") or "good")
+        quantity = _count(item.get("quantity"))
+
+        if variant is None or variant <= 0 or grade not in GRADES or (variant, grade) in lines:
+            raise orders.OrderRefused("removal.variant", 422, field="items")
+
+        if quantity is None or not 1 <= quantity <= MAX_SUPPLY_QUANTITY:
+            raise orders.OrderRefused(
+                "supply.quantity", 422, field="items", replace={"max": MAX_SUPPLY_QUANTITY}
+            )
+
+        lines[(variant, grade)] = quantity
+
+    products_of = _own_variants(seller, {variant: 1 for variant, _ in lines})
+    note = str(data.get("note") or "").strip()[:1000] or None
+
+    with transaction.atomic():
+        # Две заявки одного продавца в одно время не делят остаток
+        one("select id from market_sellers where id = %s for update", [seller["id"]])
+
+        for (variant, grade), quantity in lines.items():
+            free = _available(int(place["id"]), variant, grade) - _requested_open(
+                int(place["id"]), variant, grade
+            )
+
+            if quantity > free:
+                raise orders.OrderRefused(
+                    "removal.not_enough", 422, field="items", replace={"max": max(0, free)}
+                )
+
+        removal_id, number = _insert_numbered(
+            "insert into market_removals (number, seller_id, warehouse_id, status, note, "
+            "requested_by, created_at, updated_at) "
+            "values (%s, %s, %s, 'requested', %s, %s, %s, %s)",
+            [seller["id"], place["id"], note, user_id, now(), now()],
+        )
+
+        for (variant, grade), quantity in sorted(lines.items()):
+            write(
+                "insert into market_removal_items (removal_id, seller_id, product_id, variant_id, "
+                "grade, quantity, created_at) values (%s, %s, %s, %s, %s, %s, %s)",
+                [removal_id, seller["id"], products_of[variant], variant, grade, quantity, now()],
+            )
+
+    log.info("market.removal.requested id=%s lines=%s", removal_id, len(lines))
+
+    return number
+
+
+def removal_cancel(seller: Mapping[str, Any], number: str) -> None:
+    """Продавец отзывает заявку, пока склад её не собрал."""
+    if not write(
+        "update market_removals set status = 'cancelled', cancelled_at = %s, updated_at = %s "
+        "where number = %s and seller_id = %s and status = 'requested'",
+        [now(), now(), orders.normalize_number(number), seller["id"]],
+    ):
+        raise orders.OrderRefused("removal.changed", 409)
+
+
+def removals(where: str, params: list[Any], locale: str | None = None) -> list[dict[str, Any]]:
+    """Заявки на вывоз (продавцу и складу): строки, сорт, шаги."""
+    found = rows(
+        "select r.id, r.number, r.status, r.note, r.created_at, r.ready_at, r.done_at, "
+        "w.code, w.name, w.address, c.name as seller from market_removals r "
+        "join market_warehouses w on w.id = r.warehouse_id "
+        "join market_sellers s on s.id = r.seller_id join companies c on c.id = s.company_id "
+        f"where {where} order by r.created_at desc, r.id desc limit 200",
+        params,
+    )
+    lines: dict[int, list[dict[str, Any]]] = {}
+
+    if found:
+        for r in rows(
+            "select i.removal_id, i.variant_id, i.grade, i.quantity, p.title, v.options, v.sku "
+            "from market_removal_items i join market_products p on p.id = i.product_id "
+            "join market_product_variants v on v.id = i.variant_id "
+            "where i.removal_id = any(%s) order by i.id",
+            [[int(r["id"]) for r in found]],
+        ):
+            lines.setdefault(int(r["removal_id"]), []).append(
+                {
+                    "variantId": int(r["variant_id"]),
+                    "title": r["title"],
+                    "options": ", ".join(
+                        str(v)
+                        for k, v in (r["options"] or {}).items()
+                        if not str(k).startswith("_")
+                    ),
+                    "sku": r["sku"],
+                    "cell": None,
+                    "quantity": int(r["quantity"]),
+                    "kind": r["grade"],
+                }
+            )
+
+    return [
+        {
+            "number": r["number"],
+            "status": {
+                "code": r["status"],
+                "text": t(f"removal.status.{r['status']}", locale)
+                if locale
+                else REMOVAL_STATUSES.get(r["status"], r["status"]),
+            },
+            "seller": {"name": r["seller"]},
+            "warehouse": {"code": r["code"], "name": r["name"], "address": r["address"]},
+            "note": r["note"],
+            "items": lines.get(int(r["id"]), []),
+            "requestedAt": _when(r["created_at"]),
+            "readyAt": _when(r["ready_at"]),
+            "doneAt": _when(r["done_at"]),
+            "canCancel": r["status"] == "requested",
+        }
+        for r in found
+    ]
+
+
+def removal_ready(removal_id: int, *, actor_user_id: int) -> None:
+    """
+    Склад собрал вывоз: товар уходит из остатка сразу — движение «вывоз
+    продавцу» по каждой строке (отложенное продавцу больше не продаётся).
+    Не хватило — WarehouseError, ничего не записано.
+    """
+    with transaction.atomic():
+        found = one(
+            "select id, warehouse_id, status from market_removals where id = %s for update",
+            [removal_id],
+        )
+
+        if (
+            found is None
+            or found["status"] != "requested"
+            or not write(
+                "update market_removals set status = 'ready', ready_at = %s, ready_by = %s, "
+                "updated_at = %s where id = %s and status = 'requested'",
+                [now(), actor_user_id, now(), removal_id],
+            )
+        ):
+            raise WarehouseError(
+                "Заявка уже собрана или отменена — обновите страницу.", "err.changed"
+            )
+
+        for item in rows(
+            "select id, variant_id, grade, quantity from market_removal_items "
+            "where removal_id = %s order by variant_id, id",
+            [removal_id],
+        ):
+            move(
+                int(found["warehouse_id"]),
+                int(item["variant_id"]),
+                "return_to_seller",
+                -int(item["quantity"]),
+                actor_user_id=actor_user_id,
+                grade=str(item["grade"]),
+                removal_item_id=int(item["id"]),
+            )
+
+
+def removal_done(removal_id: int, *, actor_user_id: int) -> None:
+    """Продавец забрал собранный вывоз."""
+    if not write(
+        "update market_removals set status = 'done', done_at = %s, done_by = %s, updated_at = %s "
+        "where id = %s and status = 'ready'",
+        [now(), actor_user_id, now(), removal_id],
+    ):
+        raise WarehouseError(
+            "Вывоз ещё не собран или уже отдан — обновите страницу.", "err.changed"
+        )
+
+
+# ── Сборка: чей заказ ───────────────────────────────────────────────
+
+
+def picking_sql(warehouse_id: int) -> tuple[str, list[Any]]:
+    """
+    Заказы к сборке на этом складе (условие для ``market_orders o``).
+    Оплаченный и «при получении» — если весь заказ есть на этом складе.
+    Уже собирается или собран — если сборку начал сотрудник этого склада;
+    начал администратор (ни к какому складу не привязан) — по наличию.
+    Так со вторым складом сотрудник не видит и не берёт чужие заказы.
+    """
+    whole = (
+        "not exists (select from market_order_items i where i.order_id = o.id "
+        " and coalesce((select s.quantity from market_warehouse_stock s "
+        "  where s.warehouse_id = %s and s.variant_id = i.variant_id), 0) < i.quantity)"
+    )
+    started_by = (
+        "(select e.actor_user_id from market_order_events e where e.order_id = o.id "
+        " and e.to_status = 'assembling' and e.part_id is null order by e.id desc limit 1)"
+    )
+
+    return (
+        f"((o.status in ('paid', 'cash_on_pickup') and {whole}) "
+        f"or (o.status in ('assembling', 'assembled') and ("
+        f" exists (select from market_warehouse_staff ws where ws.warehouse_id = %s "
+        f"  and ws.user_id = {started_by}) "
+        f" or (not exists (select from market_warehouse_staff ws "
+        f"  where ws.user_id = {started_by}) and {whole}))))",
+        [warehouse_id, warehouse_id, warehouse_id],
+    )

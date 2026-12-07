@@ -816,6 +816,11 @@ MARKET_USER_REFERENCES: tuple[tuple[str, str], ...] = (
     ("market_shipments", "shipped_by"),
     ("market_shipments", "delivered_by"),
     ("market_stock_movements", "actor_user_id"),
+    ("market_orders", "assembled_by"),
+    ("market_writeoffs", "requested_by"),
+    ("market_writeoffs", "decided_by"),
+    ("market_removals", "ready_by"),
+    ("market_removals", "done_by"),
 )
 
 

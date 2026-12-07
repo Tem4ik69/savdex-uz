@@ -49,7 +49,9 @@ manage.py market_reconcile_payments [--day ГГГГ-ММ-ДД] и расписа
 Расхождение значит, что остаток поменяли мимо движений:
 
 - остаток варианта не равен сумме его остатков по складам;
-- остаток на складе не равен сумме движений по этому складу и варианту.
+- остаток на складе не равен сумме движений по этому складу и варианту
+  (годное; перевод в брак — убавка, миграция 2026_12_07_100000);
+- брак на складе не равен сумме движений сорта «брак».
 
 Расхождение — строка ERROR в журнале приложения: только счётчики, без
 номеров заказов, сумм и данных покупателей. Сигнал наружу — Healthchecks
@@ -78,6 +80,7 @@ _PAID_ORDER = frozenset(
     {
         orders.PAID,
         orders.ASSEMBLING,
+        orders.ASSEMBLED,
         orders.IN_TRANSIT,
         orders.READY,
         orders.ISSUED,
@@ -371,16 +374,36 @@ def check_stock() -> Report:
             f"вариант {variant['id']}: остаток {variant['stock']}, на складах {variant['stored']}"
         )
 
+    # Годное на складе — движения сорта «годное» минус переводы в брак
+    # (to_defect: годное −, брак +)
+    good = (
+        "coalesce(sum(case when m.kind = 'to_defect' then -m.quantity "
+        "when m.grade = 'good' then m.quantity else 0 end), 0)"
+    )
+
     for place in rows(
-        "select w.warehouse_id, w.variant_id, w.quantity, coalesce(sum(m.quantity), 0) as moved "
+        f"select w.warehouse_id, w.variant_id, w.quantity, {good} as moved "
         "from market_warehouse_stock w left join market_stock_movements m "
         "on m.warehouse_id = w.warehouse_id and m.variant_id = w.variant_id "
         "group by w.warehouse_id, w.variant_id, w.quantity "
-        "having w.quantity <> coalesce(sum(m.quantity), 0) order by w.warehouse_id, w.variant_id"
+        f"having w.quantity <> {good} order by w.warehouse_id, w.variant_id"
     ):
         report.problems.append(
             f"склад {place['warehouse_id']}, вариант {place['variant_id']}: "
             f"остаток {place['quantity']}, по движениям {place['moved']}"
+        )
+
+    # Брак — движения сорта «брак»
+    for place in rows(
+        "select d.warehouse_id, d.variant_id, d.quantity, coalesce(sum(m.quantity), 0) as moved "
+        "from market_warehouse_defects d left join market_stock_movements m "
+        "on m.warehouse_id = d.warehouse_id and m.variant_id = d.variant_id and m.grade = 'defect' "
+        "group by d.warehouse_id, d.variant_id, d.quantity "
+        "having d.quantity <> coalesce(sum(m.quantity), 0) order by d.warehouse_id, d.variant_id"
+    ):
+        report.problems.append(
+            f"склад {place['warehouse_id']}, вариант {place['variant_id']}: "
+            f"брак {place['quantity']}, по движениям {place['moved']}"
         )
 
     return report

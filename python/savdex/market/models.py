@@ -563,3 +563,73 @@ class PointShipment(Shipment):
         proxy = True
         verbose_name = "отгрузка пункта"
         verbose_name_plural = "отгрузки пункта"
+
+
+# ── Заявки склада (миграция 2026_12_07_100000, warehouse.py) ───────
+
+
+class Writeoff(models.Model):
+    """Заявка на списание: подаёт склад, подтверждает администратор — не автор."""
+
+    number = models.CharField("номер", max_length=16, unique=True)
+    warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.DO_NOTHING, db_column="warehouse_id", verbose_name="склад"
+    )
+    variant = models.ForeignKey(
+        Variant, on_delete=models.DO_NOTHING, db_column="variant_id", verbose_name="вариант"
+    )
+    product = models.ForeignKey(
+        Product, on_delete=models.DO_NOTHING, db_column="product_id", verbose_name="товар"
+    )
+    grade = models.CharField("сорт", max_length=8, default="good")
+    quantity = models.IntegerField("штук")
+    reason = models.CharField("причина", max_length=1000)
+    status = models.CharField("статус", max_length=16, default="requested")
+    requested_by = models.BigIntegerField("подал")
+    decided_by = models.BigIntegerField("решил", null=True)
+    decided_at = UTCDateTimeField("решено", null=True)
+    reject_reason = models.CharField("причина отказа", max_length=1000, null=True)
+    created_at = UTCDateTimeField("подана", auto_now_add=True)
+    updated_at = UTCDateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "market_writeoffs"
+        ordering = ("-created_at", "-id")
+        verbose_name = "заявка на списание"
+        verbose_name_plural = "заявки на списание"
+
+    def __str__(self) -> str:
+        return f"Списание {self.number}" if self.pk else "новая заявка на списание"
+
+
+class Removal(models.Model):
+    """Вывоз товара продавцу: продавец подаёт, склад собирает и отдаёт."""
+
+    number = models.CharField("номер", max_length=16, unique=True)
+    seller = models.ForeignKey(
+        Seller, on_delete=models.DO_NOTHING, db_column="seller_id", verbose_name="продавец"
+    )
+    warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.DO_NOTHING, db_column="warehouse_id", verbose_name="склад"
+    )
+    status = models.CharField("статус", max_length=16, default="requested")
+    note = models.CharField("комментарий продавца", max_length=1000, null=True)
+    requested_by = models.BigIntegerField("подал", null=True)
+    ready_at = UTCDateTimeField("собран", null=True)
+    ready_by = models.BigIntegerField("собрал", null=True)
+    done_at = UTCDateTimeField("отдан", null=True)
+    done_by = models.BigIntegerField("отдал", null=True)
+    cancelled_at = UTCDateTimeField("отменён", null=True)
+    created_at = UTCDateTimeField("подан", auto_now_add=True)
+    updated_at = UTCDateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = "market_removals"
+        ordering = ("-created_at", "-id")
+        verbose_name = "вывоз продавцу"
+        verbose_name_plural = "вывоз продавцам"
+
+    def __str__(self) -> str:
+        return f"Вывоз {self.number}"
