@@ -17,6 +17,7 @@ import {
     Search,
     Settings,
     Shield,
+    Store,
     User,
     Wallet,
     X,
@@ -50,6 +51,8 @@ interface MenuItem {
     children?: { href: string; label: string; tier?: keyof typeof TIER_LOOK; Icon?: LucideIcon }[];
     /** Пункт с query-строкой активен только при точном совпадении её части. */
     match?: (path: string, search: string) => boolean;
+    /** Выделенный пункт — кнопкой со значком (маркетплейс) */
+    accent?: boolean;
 }
 
 /**
@@ -71,7 +74,8 @@ function menu(market: boolean): MenuItem[] {
     return [
         // Маркетплейс — первым: на видном месте (ТЗ 18.11). Пока он не
         // запущен, на боевом пункта нет — сервер присылает market: false
-        ...(market ? [{ href: routes.market, label: t('nav.market') }] : []),
+        // Кнопкой, а не ссылкой в ряд — чтобы его заметили (Максуд, 07.12)
+        ...(market ? [{ href: routes.market, label: t('nav.market'), accent: true }] : []),
         { href: routes.companies, label: t('nav.companies') },
         {
             href: routes.catalog,
@@ -890,8 +894,15 @@ export function SiteHeader() {
                             item.children ? (
                                 <NavDropdown key={item.href} item={item} active={isActive(item)} />
                             ) : (
-                                <Link key={item.href} href={item.href} aria-current={isActive(item) ? 'page' : undefined}>
+                                <Link
+                                    key={item.href}
+                                    href={item.href}
+                                    aria-current={isActive(item) ? 'page' : undefined}
+                                    className={item.accent ? 'subnav-market' : undefined}
+                                >
+                                    {item.accent && <Store aria-hidden />}
                                     {item.label}
+                                    {item.accent && props.marketDemo === true && <span className="subnav-market__demo">{t('nav.market_demo')}</span>}
                                 </Link>
                             ),
                         )}
@@ -911,8 +922,10 @@ export function SiteHeader() {
                 <div className="mobile-menu-inner">
                     {items.map((item) => (
                         <div key={item.href} style={{ display: 'contents' }}>
-                            <Link href={item.href} onClick={() => setMenuOpen(false)}>
+                            <Link href={item.href} onClick={() => setMenuOpen(false)} className={item.accent ? 'mobile-market' : undefined}>
+                                {item.accent && <Store aria-hidden className="size-5" />}
                                 {item.label}
+                                {item.accent && props.marketDemo === true && <span className="subnav-market__demo">{t('nav.market_demo')}</span>}
                             </Link>
                             {/* Подразделы на телефоне — отступом под пунктом:
                                 наведения там нет, всплывать меню не может */}

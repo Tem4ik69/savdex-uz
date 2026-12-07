@@ -692,3 +692,13 @@ img.mk-seller__logo,img.mk-shop__logo{object-fit:cover}
 .mk-photo-mark{display:grid;place-items:center;width:58%;aspect-ratio:1;width:58cqmin;border-radius:50%;
   background:rgb(255 255 255/.72);box-shadow:0 8px 24px -10px rgb(15 23 42/.25),inset 0 0 0 1px rgb(255 255 255/.9);color:var(--mk-ink)}
 .mk-photo-mark svg{width:56%;height:56%}
+
+/* ── Демо-версия маркетплейса: полоса над шапкой и метка у логотипа ── */
+.mk-demo{background:linear-gradient(90deg,#f59e0b,#f97316);color:#fff}
+.mk-demo .mk-in{display:flex;align-items:center;gap:10px;padding-top:9px;padding-bottom:9px}
+.mk-demo svg{flex:none}
+.mk-demo p{margin:0;font-size:13.5px;line-height:1.4;font-weight:500}
+.mk-demo b{font-weight:800}
+.mk-logo__demo{align-self:center;font-style:normal;font-size:10px;font-weight:800;line-height:1;letter-spacing:.06em;text-transform:uppercase;
+  color:#fff;background:#f97316;padding:4px 7px;border-radius:999px}
+@media (max-width:640px){.mk-demo p{font-size:12.5px}}
