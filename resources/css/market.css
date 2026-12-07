@@ -678,3 +678,17 @@ img.mk-seller__logo,img.mk-shop__logo{object-fit:cover}
 .mk-until{margin:6px 0 0;font-size:13px;font-weight:700;color:var(--success-text)}
 .mk-code__until{flex-basis:100%;font-size:12px;font-weight:600;color:var(--success-text)}
 .mk-where{font-weight:600;color:var(--text)}
+
+/* ── Заглушка фото (MarketPhoto): силуэт товара на подложке SavdEx ──
+   Размер силуэта — от меньшей стороны коробки (cqmin): одинаково аккуратно
+   в карточке, строке корзины и на странице товара. */
+.mk-photo-box--empty{container-type:size;--mk-t1:#eaf1ff;--mk-t2:#d6e4ff;--mk-ink:#1d4ed8;
+  background:radial-gradient(120% 120% at 20% 10%,var(--mk-t1) 0%,var(--mk-t2) 70%)}
+.mk-tone-sky{--mk-t1:#e9f6fd;--mk-t2:#cfeaf9;--mk-ink:#0369a1}
+.mk-tone-indigo{--mk-t1:#eef0ff;--mk-t2:#dde1fd;--mk-ink:#4338ca}
+.mk-tone-slate{--mk-t1:#f1f4f9;--mk-t2:#e0e6ef;--mk-ink:#334155}
+.mk-tone-teal{--mk-t1:#e8f7f5;--mk-t2:#ccede8;--mk-ink:#0f766e}
+.mk-tone-rose{--mk-t1:#fff0f0;--mk-t2:#fddcdc;--mk-ink:#b91c1c}
+.mk-photo-mark{display:grid;place-items:center;width:58%;aspect-ratio:1;width:58cqmin;border-radius:50%;
+  background:rgb(255 255 255/.72);box-shadow:0 8px 24px -10px rgb(15 23 42/.25),inset 0 0 0 1px rgb(255 255 255/.9);color:var(--mk-ink)}
+.mk-photo-mark svg{width:56%;height:56%}
