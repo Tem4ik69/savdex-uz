@@ -784,6 +784,7 @@ BTS дольше срока (раздел «Сверка» выше); сверк
 | Адрес | Что |
 |---|---|
 | `categories` | дерево: `[{slug, name, emoji, children: [...]}]` |
+| `categories/<slug>/attributes` | характеристики для формы товара: `{category: {slug, name}, leaf, attributes: [{key, name, kind, unit, required, filter, options: [{value, name}]}]}` — свои и от разделов выше, на языке страницы; `kind` — `text`, `number`, `choice`, `bool`; `options` — только у `choice`; `leaf` — нет подразделов (товар кладут только в такую); нет категории — 404 |
 | `catalog?q=&category=&seller=&sort=&only=&min=&max=&page=&attr.<код>=a,b&attr.<код>_min=&attr.<код>_max=` | `{items, total, page, pages, sort, price: {min, max}, filters, category}`; `sort` — popular, cheap, expensive, new, rating; `only` — sale, new, hit, fav; цены — в сумах |
 | `suggest?q=` | `{products: [{slug, title}], categories: [{slug, name}]}` |
 | `product/<slug>` | товар: поля карточки, `images` (`[{id, url, thumb, variantId}]` — `variantId` у фото одного варианта, `null` у общего), `description`, `variants` (что выбирать, как в демо), `offers` (каждый вариант: `id`, цена, остаток — его кладут в корзину), `specs`, `categoryPath`, `sellerInfo`, `favorite` |
@@ -874,8 +875,6 @@ POST с токеном CSRF в заголовке `X-XSRF-TOKEN` (как шлю�
 
 **Чего страницам пока не хватает от сервера:**
 
-- характеристики категории для формы товара (сейчас форма не правит
-  `values` — нет адреса, который отдаёт список характеристик категории);
 - фото в `me/products/<id>/images` с `variantId` и перенос фото между
   вариантами — адреса есть, в форме пока только общие фото;
 - подразделы третьего уровня в стартовом дереве (окно «Каталог» рисует их

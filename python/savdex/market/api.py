@@ -162,6 +162,26 @@ def categories(request: HttpRequest) -> HttpResponse:
 
 
 @_get
+def category_attributes(request: HttpRequest, slug: str) -> HttpResponse:
+    """
+    Характеристики категории для формы товара: {category, leaf, attributes:
+    [{key, name, kind, unit, required, filter, options}]}. Без входа — это
+    справочник витрины. Нет такой включённой категории — 404.
+    """
+    ctx = _reader(request)
+
+    if isinstance(ctx, HttpResponse):
+        return ctx
+
+    category = catalog.category_by_slug(slug)
+
+    if category is None:
+        return _message(ctx, "category_not_found", 404)
+
+    return _json(catalog.form_attributes(category, ctx.locale))
+
+
+@_get
 def listing(request: HttpRequest) -> HttpResponse:
     ctx = _reader(request)
 
