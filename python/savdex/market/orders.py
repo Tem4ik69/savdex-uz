@@ -49,7 +49,7 @@ from typing import Any
 
 from django.db import transaction
 
-from savdex.market import products
+from savdex.market import notify, products
 from savdex.market.cart import MAX_LINES, MAX_QUANTITY
 from savdex.market.catalog import VISIBLE
 from savdex.market.common import MAX_PRICE_SOM, TIYIN, now, one, rows, som, t, write
@@ -753,6 +753,9 @@ def checkout(user_id: int, data: Mapping[str, Any]) -> str:
             transition(order_id, CREATED, CASH_ON_PICKUP, actor="buyer", actor_user_id=user_id)
             post(None, _accrual(order_id, "buyer_receivable", f"заказ {number}: при получении"))
 
+        # Покупателю и продавцам — после записи (savdex/market/notify.py)
+        notify.order_created(order_id, method)
+
         # Куплено меньше, чем лежало в корзине (остаток кончился) —
         # недостающее остаётся в корзине; купленное целиком — уходит
         whole = [int(line["variant_id"]) for line in buyable if line["take"] >= line["quantity"]]
@@ -848,6 +851,12 @@ def _close(
 
     release_reserve(order_id)
     memo = f"заказ {order['number']}: отмена"
+    # Продавцу заказ был виден, если он при получении или уже оплачен картой
+    notify.order_cancelled(
+        order_id,
+        seller_saw=order["paid_at"] is not None or order["payment_method"] == "cash",
+        refund=target == REFUND_PENDING,
+    )
 
     if order["paid_at"] is not None:
         post(None, _reversal(order_id, "gateway_clearing", "refund_payable", memo))
@@ -1246,6 +1255,7 @@ def mark_paid(order_id: int, amount: int, *, note: str | None = None) -> bool:
             return False
 
         post(None, _accrual(order_id, "gateway_clearing", f"заказ {order['number']}: оплата"))
+        notify.order_paid(order_id)
 
     return True
 
