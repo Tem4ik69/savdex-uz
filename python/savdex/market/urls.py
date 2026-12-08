@@ -152,6 +152,8 @@ urlpatterns = [
                 "warehouse.return.receive",
             ),
             (r"point/me$", staff_api.point_me, "point.me"),
+            (r"point/code/send$", staff_api.point_code_send, "point.code.send"),
+            (r"point/code/verify$", staff_api.point_code_verify, "point.code.verify"),
             (r"point/batches$", staff_api.point_batches, "point.batches"),
             (
                 rf"point/batches/(?P<number>{_NUMBER})/accept$",

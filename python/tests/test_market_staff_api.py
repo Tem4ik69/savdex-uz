@@ -44,14 +44,19 @@ pytestmark = нужна_база
 API = "/market/api/"
 
 
+def код_введён(uid: int) -> dict[str, Any]:
+    """Сессия сотрудника пункта, который уже ввёл код из Telegram."""
+    return {"market_point_code_ok": uid}
+
+
 def _get_json(сайт: str, path: str, uid: int) -> tuple[int, Any]:  # noqa: F811
-    ответ = _get_as(сайт, API + path, uid)
+    ответ = _get_as(сайт, API + path, uid, код_введён(uid))
 
     return ответ["status"], _json(ответ) if ответ["body"].startswith(("{", "[")) else None
 
 
 def _post_json(сайт: str, path: str, uid: int, body: Any = None) -> tuple[int, Any]:  # noqa: F811
-    ответ = _post(сайт, API + path, uid, body or {})
+    ответ = _post(сайт, API + path, uid, body or {}, код_введён(uid))
 
     return ответ["status"], _json(ответ) if ответ["body"].startswith(("{", "[")) else None
 
@@ -388,11 +393,21 @@ def test_тексты_на_узбекском(сайт, место):  # noqa: F8
     """
     from savdex.market.common import t
 
-    русский = _get_as(сайт, "/market/api/point/orders/ZZZZZZZZZZ", место["выдающий"])
+    русский = _get_as(
+        сайт,
+        "/market/api/point/orders/ZZZZZZZZZZ",
+        место["выдающий"],
+        код_введён(место["выдающий"]),
+    )
     assert _json(русский)["message"] == "Заказ не найден в вашем пункте."
 
     try:
-        ответ = _get_as(сайт, "/uz/market/api/point/orders/ZZZZZZZZZZ", место["выдающий"])
+        ответ = _get_as(
+            сайт,
+            "/uz/market/api/point/orders/ZZZZZZZZZZ",
+            место["выдающий"],
+            код_введён(место["выдающий"]),
+        )
         assert ответ["status"] == 404
         assert _json(ответ)["message"] == "Buyurtma punktingizda topilmadi."
 
@@ -559,7 +574,13 @@ def test_короткая_сессия_пункта(сайт, место):  # no
 
     def пункт(uid: int, данные: dict[str, Any]) -> dict[str, Any]:
         return отправить(
-            сайт, API + "point/me", lambda: None, uid=uid, данные=данные, method="GET", headers=JSON
+            сайт,
+            API + "point/me",
+            lambda: None,
+            uid=uid,
+            данные={**код_введён(uid), **данные},
+            method="GET",
+            headers=JSON,
         )
 
     сейчас = int(time.time())
@@ -599,3 +620,102 @@ def test_короткая_сессия_пункта(сайт, место):  # no
         headers=JSON,
     )
     assert админ["ответ"]["status"] == 200
+
+
+def test_код_входа_пункта_в_telegram(сайт, место, tmp_path):  # noqa: F811
+    """
+    Сотрудник пункта после пароля вводит код из Telegram (решение Тимура
+    7.12): без кода — 401 needCode; без привязанного Telegram — 409 со
+    ссылкой на настройки; код — только в сообщении, без имени; неверный —
+    отказ, пять неверных — код сгорает; верный — экран открыт. Склад кода не
+    просит.
+    """
+    import json
+    import re
+
+    from savdex.market import staff_api
+
+    from .test_market import JSON, xsrf
+    from .test_web_forms import отправить
+
+    сотрудник = _staff("pickup_point", "pickup-code@savdex.uz")
+    sql(
+        "insert into market_pickup_point_staff (pickup_point_id, user_id) values (%s, %s)",
+        [место["пункт"], сотрудник],
+    )
+    журнал_бота = tmp_path / "telegram.log"
+    окружение = {
+        "TELEGRAM_BOT_TOKEN": "123:abc",
+        "TELEGRAM_BOT_USERNAME": "savdex_test_bot",
+        "TELEGRAM_TRANSPORT": "log",
+        "TELEGRAM_LOG_PATH": str(журнал_бота),
+    }
+
+    def запрос(
+        path: str, сессия: dict[str, Any], body: Any = None, method: str = "POST"
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        итог = отправить(
+            сайт,
+            API + path,
+            lambda: None,
+            uid=сотрудник,
+            данные=сессия,
+            body=body if body is not None else {},
+            method=method,
+            headers={**JSON, "X-XSRF-TOKEN": xsrf()} if method == "POST" else JSON,
+            env=окружение,
+        )
+        после = json.loads(итог["сессия"]["payload"]) if итог["сессия"] else {}
+        после.pop("_token", None)
+
+        return итог["ответ"], после
+
+    # Без кода — экран закрыт, фронт показывает ввод кода
+    ответ, _ = запрос("point/me", {}, method="GET")
+    assert ответ["status"] == 401 and _json(ответ)["needCode"] is True
+
+    # Telegram не привязан — 409 и куда идти
+    ответ, _ = запрос("point/code/send", {})
+    assert ответ["status"] == 409 and "/cabinet/settings#telegram" in _json(ответ)["settings"]
+
+    # Привязан — код уходит в бота; в сообщении только код
+    sql("update users set telegram_chat_id = '555' where id = %s", [сотрудник])
+    ответ, сессия = запрос("point/code/send", {})
+    assert ответ["status"] == 200, ответ["body"][:300]
+    [сообщение] = [json.loads(s) for s in журнал_бота.read_text(encoding="utf-8").splitlines()]
+    assert сообщение["chat_id"] == "555"
+    код = re.search(r"\b(\d{6})\b", сообщение["text"]).group(1)
+    assert "pickup-code" not in сообщение["text"]
+    # В сессии — не сам код, а его отпечаток
+    assert код not in json.dumps(сессия)
+
+    # Сразу второй код — нельзя (раз в минуту)
+    ответ, _ = запрос("point/code/send", сессия)
+    assert ответ["status"] == 429
+
+    # Неверный код — отказ, экран всё ещё закрыт
+    неверный = "000000" if код != "000000" else "111111"
+    ответ, сессия = запрос("point/code/verify", сессия, {"code": неверный})
+    assert ответ["status"] == 422 and _json(ответ)["errors"]["code"] == ["Неверный код."]
+    ответ, _ = запрос("point/me", сессия, method="GET")
+    assert ответ["status"] == 401
+
+    # Верный — экран открыт
+    ответ, сессия = запрос("point/code/verify", сессия, {"code": код})
+    assert ответ["status"] == 200
+    ответ, _ = запрос("point/me", сессия, method="GET")
+    assert ответ["status"] == 200
+
+    # Пять неверных попыток — код сгорает, даже верный уже не подходит
+    горящий = {
+        "market_point_code": {
+            "hash": staff_api._code_hash(сотрудник, "123456"),
+            "sent": int(__import__("time").time()),
+            "tries": staff_api.POINT_CODE_TRIES,
+        }
+    }
+    ответ, _ = запрос("point/code/verify", горящий, {"code": "123456"})
+    assert _json(ответ)["errors"]["code"] == ["Код истёк — запросите новый."]
+
+    # Склад кода не просит
+    assert _get_as(сайт, API + "warehouse/me", место["кладовщик"])["status"] == 200

@@ -69,7 +69,7 @@ def test_код_сверяется_за_постоянное_время():
 
 
 def _post_json(сайт: str, path: str, uid: int, body: Any = None) -> tuple[int, Any]:  # noqa: F811
-    ответ = _post(сайт, API + path, uid, body or {})
+    ответ = _post(сайт, API + path, uid, body or {}, {"market_point_code_ok": uid})
 
     return ответ["status"], _json(ответ) if ответ["body"].startswith(("{", "[")) else None
 

@@ -411,19 +411,28 @@ def _премодерация(n: int) -> None:
 JSON = {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
 
 
-def _post(сайт: str, path: str, uid: int | None, body: Any = None) -> dict[str, Any]:
+def _post(
+    сайт: str,
+    path: str,
+    uid: int | None,
+    body: Any = None,
+    данные: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     return отправить(
         сайт,
         path,
         lambda: None,
         uid=uid,
+        данные=данные,
         body=body if body is not None else {},
         headers={**JSON, "X-XSRF-TOKEN": xsrf()},
     )["ответ"]
 
 
-def _get_as(сайт: str, path: str, uid: int) -> dict[str, Any]:
-    return отправить(сайт, path, lambda: None, uid=uid, method="GET", headers=JSON)["ответ"]
+def _get_as(сайт: str, path: str, uid: int, данные: dict[str, Any] | None = None) -> dict[str, Any]:
+    return отправить(сайт, path, lambda: None, uid=uid, данные=данные, method="GET", headers=JSON)[
+        "ответ"
+    ]
 
 
 # ── Витрина ─────────────────────────────────────────────────────────
