@@ -541,3 +541,61 @@ def test_отменённый_администратором_в_пункте(с�
     невостребованные = _get_json(сайт, "point/unclaimed", место["выдающий"])[1]["orders"]
     строка = next(o for o in невостребованные if o["number"] == number)
     assert строка["reason"] == {"code": "cancelled", "text": "Отменён администратором"}
+
+
+def test_короткая_сессия_пункта(сайт, место):  # noqa: F811
+    """
+    Сотрудник пункта: 30 минут без действий или 12 часов от первого действия
+    — выход (401, войти снова). Свежая сессия продлевается; администратора
+    правило не касается.
+    """
+    import time
+
+    from savdex.market import staff_api
+
+    from .pg_admin import сотрудник
+    from .test_market import JSON
+    from .test_web_forms import отправить
+
+    def пункт(uid: int, данные: dict[str, Any]) -> dict[str, Any]:
+        return отправить(
+            сайт, API + "point/me", lambda: None, uid=uid, данные=данные, method="GET", headers=JSON
+        )
+
+    сейчас = int(time.time())
+
+    # Только что работал — пускает и отмечает «был сейчас»
+    свежая = пункт(место["выдающий"], {"market_point_seen": сейчас - 60})
+    assert свежая["ответ"]["status"] == 200
+    assert свежая["сессия"] is not None
+
+    # Простой 31 минута — выход: старой сессии больше нет, вход — заново
+    простой = пункт(
+        место["выдающий"],
+        {"market_point_seen": сейчас - staff_api.POINT_IDLE_SECONDS - 60},
+    )
+    assert простой["ответ"]["status"] == 401
+    assert _json(простой["ответ"])["message"] == "Сессия закончилась — войдите снова."
+    assert простой["сессия"] is None
+
+    # Смена дольше 12 часов — тоже выход, даже если только что работал
+    смена = пункт(
+        место["выдающий"],
+        {
+            "market_point_seen": сейчас - 60,
+            "market_point_since": сейчас - staff_api.POINT_SHIFT_SECONDS - 60,
+        },
+    )
+    assert смена["ответ"]["status"] == 401
+
+    # Суперадмин (видит все пункты) на экране пункта — без короткой сессии
+    админ = отправить(
+        сайт,
+        API + "point/me?point=chilonzor",
+        lambda: None,
+        uid=сотрудник("superadmin"),
+        данные={"market_point_seen": сейчас - staff_api.POINT_IDLE_SECONDS - 60},
+        method="GET",
+        headers=JSON,
+    )
+    assert админ["ответ"]["status"] == 200
