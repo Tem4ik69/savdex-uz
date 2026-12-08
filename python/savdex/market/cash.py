@@ -625,6 +625,9 @@ def approve_payout(
 
 _BANK_REF = re.compile(r"[0-9A-Za-zА-Яа-яЁё/._ -]{1,64}")
 
+#: Номер платёжки для сравнения: заглавные буквы, без пробелов и разделителей
+_REF_KEY_SQL = "upper(regexp_replace({}, '[^0-9A-Za-zА-Яа-яЁё]', '', 'g'))"
+
 
 def mark_paid(admin: Admin, payout_id: int, bank_reference: str, *, ip: str | None = None) -> str:
     """
@@ -658,7 +661,13 @@ def mark_paid(admin: Admin, payout_id: int, bank_reference: str, *, ip: str | No
         if balance(seller_id).free < 0:
             raise CashRefused("Сумма больше доступного — отмените выплату и создайте новую.")
 
-        if one("select id from market_payouts where bank_reference = %s", [reference]):
+        # Один перевод — одна выплата: номер сравнивается без регистра, пробелов
+        # и разделителей («ПП-123» = «пп 123» = «ПП/123»)
+        if one(
+            "select id from market_payouts where bank_reference is not null "
+            f"and {_REF_KEY_SQL.format('bank_reference')} = {_REF_KEY_SQL.format('%s')}",
+            [reference],
+        ):
             raise CashRefused("Платёжка с таким номером уже отмечена в другой выплате.")
 
         amount = int(payout["amount"])
