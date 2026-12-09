@@ -161,6 +161,49 @@ def attributes_for(category_id: int) -> list[dict[str, Any]]:
     )
 
 
+def form_attributes(category: Mapping[str, Any], locale: str) -> dict[str, Any]:
+    """
+    Характеристики для формы товара продавца (``values`` в теле товара):
+    свои и унаследованные от разделов выше, по порядку; названия и
+    варианты выбора — на языке страницы. ``leaf`` — у категории нет
+    включённых подразделов: товар кладут только в такую.
+    """
+    leaf = one(
+        "select not exists (select from market_categories where parent_id = %s and is_active) "
+        "as leaf",
+        [category["id"]],
+    )
+
+    return {
+        "category": {
+            "slug": category["slug"],
+            "name": localized(category["name"], category["names"], locale),
+        },
+        "leaf": bool(leaf and leaf["leaf"]),
+        "attributes": [
+            {
+                "key": a["key"],
+                "name": localized(a["name"], a["names"], locale),
+                "kind": a["kind"],
+                "unit": a["unit"],
+                "required": bool(a["is_required"]),
+                "filter": bool(a["is_filter"]),
+                "options": [
+                    {
+                        "value": str(o.get("value")),
+                        "name": localized(str(o.get("name", "")), o.get("names"), locale),
+                    }
+                    for o in a["options"] or []
+                    if isinstance(o, dict)
+                ]
+                if a["kind"] == "choice"
+                else [],
+            }
+            for a in attributes_for(int(category["id"]))
+        ],
+    }
+
+
 # ── Карточка в списке ───────────────────────────────────────────────
 
 

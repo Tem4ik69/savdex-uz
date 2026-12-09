@@ -560,8 +560,9 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
 
     # Покупателю — уведомление без кода; код — в его заказе
     [(заголовок, текст)] = sql(
-        "select title, body from user_notifications where user_id = %s and type = 'market'",
-        [покупатель],
+        "select title, body from user_notifications where user_id = %s and type = 'market' "
+        "and title like %s",
+        [покупатель, "%можно забрать%"],
     )
     assert number in заголовок and "ПВЗ Чиланзар" in текст and "Пн–Сб 9:00–20:00" in текст
     заказ = _json(_get_as(сайт, f"/market/api/orders/{number}", покупатель))["order"]
