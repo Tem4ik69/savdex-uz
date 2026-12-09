@@ -430,6 +430,44 @@ def _get_as(сайт: str, path: str, uid: int) -> dict[str, Any]:
 
 
 @нужна_база
+def test_характеристики_категории_для_формы(сайт, витрина):
+    """
+    Форма товара берёт характеристики категории с сервера: свои и от
+    разделов выше, по порядку, на языке страницы; ``leaf`` — можно ли класть
+    товар (нет подразделов).
+    """
+    ответ = _get(сайт, "/market/api/categories/smartphones/attributes")
+    assert ответ["status"] == 200
+    данные = _json(ответ)
+    assert данные["category"]["slug"] == "smartphones" and данные["leaf"] is True
+    # Цвет — от раздела «Электроника», память — своя; раздел выше — первым
+    assert [a["key"] for a in данные["attributes"]] == ["color", "memory"]
+    цвет, память = данные["attributes"]
+    assert цвет["kind"] == "choice" and цвет["options"] == [
+        {"value": "black", "name": "Чёрный"},
+        {"value": "white", "name": "Белый"},
+    ]
+    assert память == {
+        "key": "memory",
+        "name": "Память",
+        "kind": "number",
+        "unit": "ГБ",
+        "required": False,
+        "filter": True,
+        "options": [],
+    }
+
+    узбекский = _json(_get(сайт, "/uz/market/api/categories/smartphones/attributes"))
+    assert узбекский["attributes"][0]["name"] == "Rang"
+    assert узбекский["attributes"][0]["options"][0]["name"] == "Qora"
+
+    # Раздел с подразделами — товар туда не кладут
+    assert _json(_get(сайт, "/market/api/categories/electronics/attributes"))["leaf"] is False
+    нет = _get(сайт, "/market/api/categories/net-takoy/attributes")
+    assert нет["status"] == 404 and _json(нет)["message"] == "Категория не найдена"
+
+
+@нужна_база
 def test_дерево_категорий(сайт, витрина):
     русское = _json(_get(сайт, "/market/api/categories"))["categories"]
     узбекское = _json(_get(сайт, "/uz/market/api/categories"))["categories"]

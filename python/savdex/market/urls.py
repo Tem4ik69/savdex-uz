@@ -25,6 +25,11 @@ _NUMBER = r"[0-9A-Za-z]{8,16}"
 
 urlpatterns = [
     re_path(_P + r"categories$", api.categories, name="market.api.categories"),
+    re_path(
+        _P + r"categories/(?P<slug>[a-z0-9-]{1,120})/attributes$",
+        api.category_attributes,
+        name="market.api.category.attributes",
+    ),
     re_path(_P + r"catalog$", api.listing, name="market.api.catalog"),
     re_path(_P + r"suggest$", api.suggest, name="market.api.suggest"),
     re_path(_P + r"banners$", api.banners, name="market.api.banners"),

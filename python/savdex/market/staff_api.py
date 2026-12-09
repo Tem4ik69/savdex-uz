@@ -58,6 +58,15 @@ _BATCH = {"assembling": "draft", "in_transit": "sent", "delivered": "delivered"}
 #: Часовой пояс пункта — «день» для наличных и сроков
 _TASHKENT = timedelta(hours=5)
 
+#: Короткая сессия сотрудника пункта (решение Нозима 07.12 — до кода в
+#: Telegram): 30 минут без действий или 12 часов от первого действия —
+#: выход, войти снова. Пункт — на открытом сайте, вход — только паролем,
+#: а телефон пункта может остаться без присмотра.
+POINT_IDLE_SECONDS = 30 * 60
+POINT_SHIFT_SECONDS = 12 * 3600
+_SEEN_KEY = "market_point_seen"
+_SINCE_KEY = "market_point_since"
+
 
 def _json(data: Any, status: int = 200) -> JsonResponse:  # noqa: ANN401
     response = JsonResponse(
@@ -158,7 +167,52 @@ def _who(
     if not found:
         return None, ctx, _json({"message": t("staff.no_place", ctx.locale)}, 403)
 
+    if kind == "point" and not everything and _point_session_over(ctx):
+        return (
+            None,
+            ctx,
+            _json(
+                {"message": t("staff.session_over", ctx.locale), "login": ctx.url("/login")}, 401
+            ),
+        )
+
     return _Staff(admin, found[0], ctx.locale), ctx, None
+
+
+def _point_session_over(ctx: Context) -> bool:
+    """
+    Короткая сессия сотрудника пункта: простой дольше POINT_IDLE_SECONDS или
+    смена дольше POINT_SHIFT_SECONDS — выход (и «запомнить меня» — тоже),
+    True. Иначе — отметка «был сейчас» в сессии, False.
+    """
+    import time
+
+    from savdex.web import guard, session
+
+    started = session.start(ctx.request)
+
+    if started is None:
+        return False
+
+    store = started[0]
+    moment = int(time.time())
+    seen = warehouse._count(store.get(_SEEN_KEY))
+    since = warehouse._count(store.get(_SINCE_KEY))
+
+    if (seen is not None and moment - seen > POINT_IDLE_SECONDS) or (
+        since is not None and moment - since > POINT_SHIFT_SECONDS
+    ):
+        guard.logout(ctx, store)
+        store.invalidate()
+
+        return True
+
+    store.put(_SEEN_KEY, moment)
+
+    if since is None:
+        store.put(_SINCE_KEY, moment)
+
+    return False
 
 
 def _record(
