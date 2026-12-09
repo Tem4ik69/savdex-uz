@@ -26,8 +26,10 @@ export default function MarketPoint({ tab }: { tab: PointTab }) {
     const P = lang(pointText);
     const { auth } = usePage<SharedProps>().props;
     const me = useStaffData<PointMe>(auth.user ? 'point/me' : null, samplePointMe);
+    // Цифры на вкладках — только у тех, что сервер считает (staff/contract.ts)
+    const counts: Partial<Record<PointTab, number>> = me.data?.counts ?? {};
     const blocked = !auth.user || (me.status !== null && !me.loading);
-    const tabs: StaffTab[] = blocked ? [] : TABS.map((key) => ({ key, label: P.tabs[key], href: routes.marketPoint(key), count: me.data?.counts[key] }));
+    const tabs: StaffTab[] = blocked ? [] : TABS.map((key) => ({ key, label: P.tabs[key], href: routes.marketPoint(key), count: counts[key] }));
 
     return (
         <StaffLayout kind="point" title={`${L.pointTitle} · SavdEx Market`} place={me.data?.point ?? null} staff={me.data?.staff.name ?? null} tabs={tabs} tab={tab}>

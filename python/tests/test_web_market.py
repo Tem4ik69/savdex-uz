@@ -142,6 +142,9 @@ def test_пункт_в_шапке_есть_везде_кроме_боевого(
     боевой = открыть(сайт, "/about", env={"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"})
 
     assert страница(боевой["body"])["props"]["market"] is False
+    # Полоса «Демо-версия» — там же, где маркетплейс открыт не на боевом
+    assert страница(открыть(сайт, "/market")["body"])["props"]["marketDemo"] is True
+    assert страница(боевой["body"])["props"]["marketDemo"] is False
 
 
 def test_заказ_получает_номер_заглавными(сайт):

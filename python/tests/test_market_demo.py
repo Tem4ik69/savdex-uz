@@ -25,6 +25,15 @@ def test_демо_маркетплейса(база):  # noqa: F811
     assert итог.returncode == 0, итог.stderr[-3000:]
     assert f"товаров {len(market_demo.PRODUCTS)}" in итог.stdout
 
+    # Фото — у каждого товара, для которого в demo_photos есть снимок;
+    # повторный запуск фото не дублирует (test_к_уже_наполненной_базе)
+    снимки = {f.stem for f in market_demo.PHOTOS.glob("*.jpg")}
+    с_фото = sql(
+        "select p.slug from market_products p "
+        "where exists (select 1 from market_product_images i where i.product_id = p.id)"
+    )
+    assert {slug for (slug,) in с_фото} == снимки & {p["slug"] for p in market_demo.PRODUCTS}
+
     # Продавцы — одобрены, у проверенных — документы приняты
     продавцы = sql(
         "select c.slug, c.verification_level, s.status from market_sellers s "
@@ -80,6 +89,7 @@ def test_демо_маркетплейса(база):  # noqa: F811
     ещё = manage("demo")
     assert ещё.returncode == 0 and "Демо маркетплейса уже есть" in ещё.stdout
     assert "Пункты выдачи" not in ещё.stdout
+    assert "Фото демо-товаров" not in ещё.stdout
     [(всего,)] = sql("select count(*) from market_products")
     assert всего == len(market_demo.PRODUCTS)
 

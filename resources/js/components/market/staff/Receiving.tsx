@@ -6,7 +6,7 @@ import { SampleNote } from '@/layouts/StaffLayout';
 import { cn } from '@/lib/cn';
 import { dateText } from '@/market/format';
 import { lang } from '@/market/lang';
-import type { WarehouseSupply } from '@/market/staff/contract';
+import type { StaffAnswer, WarehouseSupply } from '@/market/staff/contract';
 import { staffAction, useStaffData } from '@/market/staff/data';
 import { staffText } from '@/market/text/staff';
 import { whReceivingText } from '@/market/text/wh-receiving';
@@ -15,6 +15,11 @@ import { whSuppliesText } from '@/market/text/wh-supplies';
 type Counts = Record<number, { accepted: number; defect: number }>;
 
 const MAX = 99999;
+
+/** Причина отказа — не короче (сервер: warehouse.MIN_REJECT_REASON). */
+const MIN_REASON = 10;
+
+type SupplyAnswer = StaffAnswer<'supply', WarehouseSupply>;
 
 /** Номер поставки из адреса: «Принять» на вкладке «Поставки» ведёт сюда с ?supply=. */
 function supplyFromUrl(url: string): string | null {
@@ -143,14 +148,14 @@ function ReceiveForm({ supply, sample, onBack, onDone }: { supply: WarehouseSupp
     async function receive() {
         setBusy(true);
         const items = lines.map((line) => ({ itemId: line.item.itemId, accepted: line.accepted, defect: line.defect }));
-        const result = await staffAction<{ message?: string; supply?: WarehouseSupply }>(`warehouse/supplies/${supply.number}/receive`, { items }, sample, S.sampleDone);
+        const result = await staffAction<SupplyAnswer>(`warehouse/supplies/${supply.number}/receive`, { items }, sample, S.sampleDone);
         setBusy(false);
 
         if (result === null) return;
 
         setDialog(null);
         onDone(
-            result !== 'sample' && result.supply
+            result !== 'sample'
                 ? result.supply
                 : {
                       ...supply,
@@ -168,8 +173,14 @@ function ReceiveForm({ supply, sample, onBack, onDone }: { supply: WarehouseSupp
             return;
         }
 
+        if (reason.trim().length < MIN_REASON) {
+            setReasonError(L.reasonShort);
+
+            return;
+        }
+
         setBusy(true);
-        const result = await staffAction<{ message?: string; supply?: WarehouseSupply }>(`warehouse/supplies/${supply.number}/reject`, { reason: reason.trim() }, sample, S.sampleDone, (errors) =>
+        const result = await staffAction<SupplyAnswer>(`warehouse/supplies/${supply.number}/reject`, { reason: reason.trim() }, sample, S.sampleDone, (errors) =>
             setReasonError(errors.reason?.[0] ?? null),
         );
         setBusy(false);
@@ -177,7 +188,7 @@ function ReceiveForm({ supply, sample, onBack, onDone }: { supply: WarehouseSupp
         if (result === null) return;
 
         setDialog(null);
-        onDone(result !== 'sample' && result.supply ? result.supply : { ...supply, status: { code: 'rejected', text: statuses.rejected } });
+        onDone(result !== 'sample' ? result.supply : { ...supply, status: { code: 'rejected', text: statuses.rejected }, rejectReason: reason.trim() });
     }
 
     const diffText = (diff: number) => (diff < 0 ? L.short(-diff) : L.extra(diff));

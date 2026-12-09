@@ -1,6 +1,9 @@
 /** Раскладка маркетплейса: шапка, поиск, каталог, нижняя панель. */
 const ru = {
     skip: 'Перейти к содержимому',
+    demoBadge: 'Демо',
+    demoTitle: 'Демо-версия SavdEx Market',
+    demoText: 'Маркетплейс ещё готовится к запуску: товары, цены и продавцы — условные, заказы не исполняются и деньги не списываются.',
     pickupNote: 'Ташкент · выдача в пунктах BTS',
     utilityMenu: 'Служебное меню',
     becomeSeller: 'Стать продавцом',
@@ -28,6 +31,9 @@ const ru = {
 
 const uz: typeof ru = {
     skip: 'Asosiy qismga o‘tish',
+    demoBadge: 'Demo',
+    demoTitle: 'SavdEx Market demo-versiyasi',
+    demoText: 'Marketpleys hali ishga tushirishga tayyorlanmoqda: mahsulotlar, narxlar va sotuvchilar shartli, buyurtmalar bajarilmaydi va pul yechilmaydi.',
     pickupNote: 'Toshkent · BTS punktlarida topshirish',
     utilityMenu: 'Xizmat menyusi',
     becomeSeller: 'Sotuvchi bo‘lish',

@@ -8,8 +8,10 @@ const ru = {
     batch: (number: string) => `Партия ${number}`,
     sentAt: (at: string) => `Отправлена ${at}`,
     deliveredAt: (at: string) => `Принята ${at}`,
-    summary: (orders: number, places: number) =>
-        `${orders} ${plural(orders, ['заказ', 'заказа', 'заказов'])}, ${places} ${plural(places, ['место', 'места', 'мест'])}`,
+    from: (warehouse: string) => `Со склада: ${warehouse}`,
+    /** places: null — мест в схеме пока нет */
+    summary: (orders: number, places: number | null) =>
+        `${orders} ${plural(orders, ['заказ', 'заказа', 'заказов'])}, ${places === null ? 'мест: —' : `${places} ${plural(places, ['место', 'места', 'мест'])}`}`,
     open: 'Принимать',
     close: 'Свернуть',
     checkHint: 'Сверьте коробки с наклейками. Всё на месте и цело — просто примите партию; если нет — отметьте заказ «Проблема» и опишите, что не так.',
@@ -22,7 +24,6 @@ const ru = {
     acceptWith: (n: number) => `Принять, проблем: ${n}`,
     acceptHint: 'Заказы без проблем сразу станут «можно забрать» — покупатели получат код. Проблемные заказы разберёт администратор.',
     history: (n: number) => `Принятые партии: ${n}`,
-    problemShort: (note: string) => `Проблема: ${note}`,
     noProblems: 'без проблем',
     statusDelivered: 'Принята',
 };
@@ -34,7 +35,8 @@ const uz: typeof ru = {
     batch: (number) => `Partiya ${number}`,
     sentAt: (at) => `Jo‘natilgan: ${at}`,
     deliveredAt: (at) => `Qabul qilingan: ${at}`,
-    summary: (orders, places) => `${orders} ta buyurtma, ${places} joy`,
+    from: (warehouse) => `Ombordan: ${warehouse}`,
+    summary: (orders, places) => `${orders} ta buyurtma, ${places === null ? 'joylar: —' : `${places} joy`}`,
     open: 'Qabul qilish',
     close: 'Yopish',
     checkHint: 'Qutilarni yorliqlar bilan solishtiring. Hammasi joyida va butun bo‘lsa — partiyani qabul qiling; bo‘lmasa — buyurtmani «Muammo» deb belgilang va nima noto‘g‘riligini yozing.',
@@ -47,7 +49,6 @@ const uz: typeof ru = {
     acceptWith: (n) => `Qabul qilish, muammolar: ${n}`,
     acceptHint: 'Muammosiz buyurtmalar darhol «olib ketish mumkin» bo‘ladi — xaridorlar kod oladi. Muammoli buyurtmalarni administrator ko‘rib chiqadi.',
     history: (n) => `Qabul qilingan partiyalar: ${n}`,
-    problemShort: (note) => `Muammo: ${note}`,
     noProblems: 'muammosiz',
     statusDelivered: 'Qabul qilingan',
 };

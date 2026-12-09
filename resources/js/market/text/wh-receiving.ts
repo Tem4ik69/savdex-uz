@@ -27,6 +27,8 @@ const ru = {
     rejectTitle: (number: string) => `Отказать в приёмке ${number}?`,
     rejectHint: 'Продавец увидит причину. На остаток ничего не встанет.',
     rejectPlaceholder: 'Например: нет маркировки, повреждена упаковка всей партии',
+    /** Сервер требует не короче 10 знаков (warehouse.MIN_REJECT_REASON) */
+    reasonShort: 'Напишите причину подробнее — не короче 10 знаков',
     hint: 'Принимаем по факту: сколько пришло — столько и ставим. Годное — на остаток, брак — отдельно, ждёт вывоза продавцом.',
 };
 
@@ -58,6 +60,7 @@ const uz: typeof ru = {
     rejectTitle: (number) => `${number} qabul qilish rad etilsinmi?`,
     rejectHint: 'Sotuvchi sababni ko‘radi. Qoldiqqa hech narsa qo‘shilmaydi.',
     rejectPlaceholder: 'Masalan: markirovka yo‘q, butun partiyaning qadog‘i shikastlangan',
+    reasonShort: 'Sababni batafsilroq yozing — kamida 10 ta belgi',
     hint: 'Fakt bo‘yicha qabul qilamiz: qancha kelgan bo‘lsa — shuncha qo‘yamiz. Yaroqlisi — qoldiqqa, nuqsonli mahsulot — alohida, sotuvchi olib ketishini kutadi.',
 };
 

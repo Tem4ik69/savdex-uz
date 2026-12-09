@@ -18,7 +18,8 @@ const ru = {
     loading: 'Загружаем…',
     empty: 'Пока пусто',
     pcs: (n: number) => `${n} шт.`,
-    places: (n: number) => `мест: ${n}`,
+    /** null — мест в схеме пока нет: «—» */
+    places: (n: number | null) => `мест: ${n ?? '—'}`,
     money: (amount: string) => `${amount} сум`,
     search: 'Поиск',
     cancel: 'Отмена',
@@ -55,7 +56,7 @@ const uz: typeof ru = {
     loading: 'Yuklanmoqda…',
     empty: 'Hozircha bo‘sh',
     pcs: (n) => `${n} dona`,
-    places: (n) => `joylar: ${n}`,
+    places: (n) => `joylar: ${n ?? '—'}`,
     money: (amount) => `${amount} so‘m`,
     search: 'Qidirish',
     cancel: 'Bekor qilish',
