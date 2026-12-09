@@ -15,21 +15,26 @@
 - заводится и в базе, где демо-компании SavdEx уже есть: маркетплейс
   добавляется к ним, ничего не стирая.
 
-Фото у демо-товаров нет — как и в demo.ts (там значок вместо фото).
+Фото демо-товаров — свободные снимки (общественное достояние или CC0) в
+demo_photos/<адрес товара>.jpg, источники — demo_photos/SOURCES.md. Нет
+файла — у товара значок категории вместо фото, как раньше. Фото доезжают
+и в базу, где демо уже заведено (_photos).
 ИКПУ — придуманные (17 цифр, начинаются с 99): без ИКПУ товар не может
 быть «в продаже» (ограничение market_products_active_check).
 """
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from itertools import product as combinations
+from pathlib import Path
 from typing import Any
 
 from django.db import transaction
 
-from savdex import demo
+from savdex import demo, images
 from savdex.market import products
 from savdex.tenders.slug import slugify
 from savdex.web.search_text import index
@@ -393,9 +398,12 @@ def seed(*, now: datetime | None = None) -> dict[str, int]:
         "variants": 0,
         "supplies": 0,
         "pickup_points": _pickup_points(),
+        "photos": 0,
     }
 
     if demo._rows("select 1 from companies where source_note = %s limit 1", [MARK]):
+        made["photos"] = _photos()
+
         return made
 
     now = now or datetime.now(UTC).replace(tzinfo=None, microsecond=0)
@@ -535,7 +543,58 @@ def seed(*, now: datetime | None = None) -> dict[str, int]:
 
         made["supplies"] = _receive(arrivals, now)
 
+    made["photos"] = _photos()
+
     return made
+
+
+#: Фото демо-товаров: <адрес товара>.jpg (модуль docstring)
+PHOTOS = Path(__file__).with_name("demo_photos")
+
+
+def _photos() -> int:
+    """
+    Фото демо-товарам, у которых фото ещё нет, — тем же путём, что загрузка
+    продавца (products.add_image): WebP без EXIF и уменьшенная копия для
+    карточек. Своё фото продавца или уже прикреплённое — не трогаем.
+    Итог — сколько фото добавлено.
+    """
+    added = 0
+
+    for data in PRODUCTS:
+        source = PHOTOS / f"{data['slug']}.jpg"
+
+        if not source.is_file():
+            continue
+
+        found = demo._rows(
+            "select p.id from market_products p "
+            "join market_sellers s on s.id = p.seller_id "
+            "join companies c on c.id = s.company_id "
+            "where p.slug = %s and c.source_note = %s and not exists "
+            "(select 1 from market_product_images i where i.product_id = p.id)",
+            [data["slug"], MARK],
+        )
+
+        if not found:
+            continue
+
+        with source.open("rb") as upload:
+            binary = images.prepare(upload, products.PHOTO)
+
+        thumb = images.process(io.BytesIO(binary), products.THUMB)
+        demo._rows(
+            "insert into market_product_images (product_id, variant_id, path, thumb_path, sort) "
+            "values (%s, null, %s, %s, 0) returning id",
+            [
+                found[0][0],
+                images.write(binary, "market/products"),
+                images.write(thumb, "market/products/thumbs"),
+            ],
+        )
+        added += 1
+
+    return added
 
 
 #: Демо-склад — код с «demo-», как у демо-пунктов выдачи

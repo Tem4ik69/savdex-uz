@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { ChevronRight, Heart, Home, LayoutGrid, MapPin, Package, Search, ShoppingCart, User, X } from 'lucide-react';
+import { ChevronRight, FlaskConical, Heart, Home, LayoutGrid, MapPin, Package, Search, ShoppingCart, User, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FlashToast } from '@/components/FlashToast';
 import { SiteFooter } from '@/components/SiteFooter';
@@ -38,7 +38,7 @@ export function MarketLayout({
     children: ReactNode;
 }) {
     const L = lang(layoutText);
-    const { auth, marketLinks } = usePage<SharedProps>().props;
+    const { auth, marketLinks, marketDemo } = usePage<SharedProps>().props;
     // На своём адресе маркетплейса «/» — его главная: на основной сайт —
     // полным адресом и обычной ссылкой (другой домен, не переход Inertia)
     const site = marketLinks?.base === '' && marketLinks.site ? marketLinks.site : null;
@@ -56,6 +56,20 @@ export function MarketLayout({
             <a href="#main" className="skip-link">
                 {L.skip}
             </a>
+
+            {/* Маркетплейс ещё демо (общий проп marketDemo — не на боевом):
+                полоса над всем — чтобы никто не принял условные товары и
+                заказы за настоящие */}
+            {marketDemo && (
+                <div className="mk-demo" role="note">
+                    <div className="mk-in">
+                        <FlaskConical size={18} aria-hidden />
+                        <p>
+                            <b>{L.demoTitle}.</b> {L.demoText}
+                        </p>
+                    </div>
+                </div>
+            )}
 
             <div className="mk-util">
                 <div className="mk-in">
@@ -77,6 +91,7 @@ export function MarketLayout({
                             Savd<b>Ex</b>
                         </span>
                         <i>Market</i>
+                        {marketDemo && <em className="mk-logo__demo">{L.demoBadge}</em>}
                     </Link>
                     <CatalogMenu />
                     <SearchBox key={search} initial={search} />

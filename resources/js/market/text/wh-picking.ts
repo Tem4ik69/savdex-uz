@@ -28,6 +28,8 @@ const ru = {
     less: 'Меньше',
     more: 'Больше',
     readyNote: 'Собран — ждёт отгрузки в пункт',
+    /** Сервер ещё не умеет «собран» (picking/<номер>/done отвечает 404) */
+    doneLater: 'Шаг «собрано» появится позже — партию можно сформировать из заказов «собирается» на вкладке «Отгрузки».',
     wholeHint: 'Заказ выдаётся только целиком: если товара не хватает или он с браком — не нажимайте «Собрано», сообщите администратору.',
 };
 
@@ -58,6 +60,7 @@ const uz: typeof ru = {
     less: 'Kamroq',
     more: 'Ko‘proq',
     readyNote: 'Yig‘ildi — punktga jo‘natishni kutmoqda',
+    doneLater: '«Yig‘ildi» qadami keyinroq paydo bo‘ladi — partiyani «Jo‘natmalar» bo‘limida «yig‘ilmoqda» buyurtmalaridan tuzish mumkin.',
     wholeHint: 'Buyurtma faqat to‘liq topshiriladi: mahsulot yetishmasa yoki nuqsonli bo‘lsa — «Yig‘ildi» tugmasini bosmang, administratorga xabar bering.',
 };
 

@@ -135,6 +135,8 @@ export interface SharedProps extends InertiaPageProps {
     localeSuggest?: string | null;
     /** Маркетплейс открыт на этом сервере: на боевом до запуска — false, и пункта в шапке нет. */
     market?: boolean;
+    /** Маркетплейс ещё демо (не на боевом) — полоса «Демо-версия» на его страницах */
+    marketDemo?: boolean;
     /**
      * Адреса маркетплейса (savdex/market/domain.py): base — начало адресов его
      * страниц здесь («» на его своём адресе, «/market» на основном), site —

@@ -4,7 +4,7 @@ import { SampleNote } from '@/layouts/StaffLayout';
 import { cn } from '@/lib/cn';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { PointBatch } from '@/market/staff/contract';
+import type { BatchPoint, BatchWarehouse, PointBatch, StaffAnswer } from '@/market/staff/contract';
 import { staffAction, useStaffData } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { ptBatchesText } from '@/market/text/pt-batches';
@@ -14,16 +14,22 @@ interface Batches {
     batches: PointBatch[];
 }
 
+const WAREHOUSE: BatchWarehouse = { code: 'bts-tashkent', name: 'Склад BTS, Ташкент' };
+const POINT: BatchPoint = { code: 'demo-chilanzar', name: 'BTS Чиланзар', address: 'Чиланзарский район, ул. Бунёдкор, 12' };
+
+/** Образец GET point/batches — где сервер отвечает 404. */
 const sampleBatches = (): Batches => ({
     batches: [
         {
             number: 'PT2611A4',
             status: { code: 'sent', text: 'В пути' },
+            warehouse: WAREHOUSE,
+            pickupPoint: POINT,
             orders: [
-                { number: 'K7M2PX9QAD', places: 2, problem: null },
-                { number: 'R4TW8HN3EB', places: 1, problem: null },
-                { number: 'H3DK7Q2WXN', places: 1, problem: null },
-                { number: 'B8NP4TZ6JC', places: 3, problem: null },
+                { number: 'K7M2PX9QAD', places: null, problem: null },
+                { number: 'R4TW8HN3EB', places: null, problem: null },
+                { number: 'H3DK7Q2WXN', places: null, problem: null },
+                { number: 'B8NP4TZ6JC', places: null, problem: null },
             ],
             sentAt: hoursAgo(3),
             deliveredAt: null,
@@ -31,9 +37,11 @@ const sampleBatches = (): Batches => ({
         {
             number: 'PT2211F9',
             status: { code: 'delivered', text: 'Принята' },
+            warehouse: WAREHOUSE,
+            pickupPoint: POINT,
             orders: [
-                { number: 'Z9CF6VJ2LM', places: 3, problem: null },
-                { number: 'M5QX2RL8TE', places: 1, problem: 'Коробка помята, товар цел' },
+                { number: 'Z9CF6VJ2LM', places: null, problem: null },
+                { number: 'M5QX2RL8TE', places: null, problem: 'проблема при приёмке' },
             ],
             sentAt: hoursAgo(28),
             deliveredAt: hoursAgo(24),
@@ -41,14 +49,17 @@ const sampleBatches = (): Batches => ({
         {
             number: 'PT2011C2',
             status: { code: 'delivered', text: 'Принята' },
-            orders: [{ number: 'W7JH3NA9PK', places: 2, problem: null }],
+            warehouse: WAREHOUSE,
+            pickupPoint: POINT,
+            orders: [{ number: 'W7JH3NA9PK', places: null, problem: null }],
             sentAt: hoursAgo(76),
             deliveredAt: hoursAgo(72),
         },
     ],
 });
 
-const placesOf = (batch: PointBatch): number => batch.orders.reduce((total, o) => total + o.places, 0);
+/** Мест всего; null — у какого-то заказа мест нет (в схеме их пока нет вовсе). */
+const placesOf = (batch: PointBatch): number | null => batch.orders.reduce<number | null>((total, o) => (total === null || o.places === null ? null : total + o.places), 0);
 
 /**
  * «Принять партию» (пункт выдачи): партии со склада — сначала те, что в
@@ -98,6 +109,7 @@ export function Batches() {
                             <small>
                                 {batch.sentAt ? L.sentAt(when(batch.sentAt)) : batch.status.text} · {L.summary(batch.orders.length, placesOf(batch))}
                             </small>
+                            <small>{L.from(batch.warehouse.name)}</small>
                         </span>
                         <span className="mk-pt-card__go">
                             {open === batch.number ? L.close : L.open} {open === batch.number ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
@@ -141,13 +153,14 @@ export function Batches() {
                                         <small>
                                             {batch.deliveredAt ? L.deliveredAt(when(batch.deliveredAt)) : batch.status.text} · {L.summary(batch.orders.length, placesOf(batch))}
                                         </small>
+                                        <small>{L.from(batch.warehouse.name)}</small>
                                     </div>
                                     {problems.length === 0 ? (
                                         <span className="mk-pill mk-pill--ok">{L.noProblems}</span>
                                     ) : (
                                         problems.map((o) => (
                                             <small key={o.number} className="mk-low">
-                                                {o.number}: {L.problemShort(o.problem ?? '')}
+                                                {o.number}: {o.problem}
                                             </small>
                                         ))
                                     )}
@@ -193,7 +206,7 @@ function AcceptForm({ batch, sample, onAccepted }: { batch: PointBatch; sample: 
         setBusy(true);
 
         const list = marked.map((order) => ({ order, note: problems[order].trim() }));
-        const result = await staffAction(`point/batches/${batch.number}/accept`, { problems: list }, sample, S.sampleDone);
+        const result = await staffAction<StaffAnswer<'batch', PointBatch>>(`point/batches/${batch.number}/accept`, { problems: list }, sample, S.sampleDone);
 
         setBusy(false);
 

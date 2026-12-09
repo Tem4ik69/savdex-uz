@@ -111,6 +111,7 @@ export function Supplies() {
                                             })}
                                         </ul>
                                         {supply.note && <small className="mk-muted">{supply.note}</small>}
+                                        {supply.status.code === 'rejected' && supply.rejectReason && <small className="mk-low">{L.rejectReason(supply.rejectReason)}</small>}
                                     </td>
                                     <td>
                                         <span className={cn('mk-pill', TONE[supply.status.code])}>{supply.status.text}</span>
