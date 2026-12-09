@@ -210,18 +210,18 @@ def test_в_минус_и_ниже_резерва_нельзя(склад):
 
     _отказ(
         "insert into market_stock_movements (warehouse_id, variant_id, product_id, kind, "
-        "quantity, reason) values (%s, %s, %s, 'writeoff', %s, 'брак')",
+        "quantity, reason) values (%s, %s, %s, 'adjust', %s, 'недостача')",
         [склад["склад"], склад["вариант"], склад["товар"], -(до[0] + 1)],
         "market_warehouse_stock_quantity_check",
         сайт=True,
     )
 
-    # Резерв под заказы: списать то, что отложено, — нельзя
+    # Резерв под заказы: убавить то, что отложено, — нельзя
     sql("update market_product_variants set reserved = %s where id = %s", [до[1], склад["вариант"]])
     try:
         _отказ(
             "insert into market_stock_movements (warehouse_id, variant_id, product_id, kind, "
-            "quantity, reason) values (%s, %s, %s, 'writeoff', -1, 'брак')",
+            "quantity, reason) values (%s, %s, %s, 'adjust', -1, 'недостача')",
             [склад["склад"], склад["вариант"], склад["товар"]],
             "market_product_variants_reserved_check",
             сайт=True,
@@ -231,8 +231,8 @@ def test_в_минус_и_ниже_резерва_нельзя(склад):
 
     assert _остатки(склад) == до
 
-    # Правильное списание проходит
-    _движение(склад, "writeoff", -1, reason="разбит при приёмке")
+    # Правильная поправка проходит
+    _движение(склад, "adjust", -1, reason="недостача при пересчёте")
     assert _остатки(склад) == (до[0] - 1, до[1] - 1)
 
 
@@ -244,6 +244,7 @@ def test_в_минус_и_ниже_резерва_нельзя(склад):
         ("issue", 1, {"order_id": 999_999}, "market_stock_movements_sign_check"),
         ("adjust", 0, {"reason": "ноль"}, "market_stock_movements_sign_check"),
         ("writeoff", -1, {}, "market_stock_movements_ref_check"),
+        ("writeoff", -1, {"reason": "разбит"}, "market_stock_movements_ref_check"),
         ("adjust", 1, {}, "market_stock_movements_ref_check"),
         ("issue", -1, {"reason": "без заказа"}, "market_stock_movements_ref_check"),
         ("receipt", 1, {}, "market_stock_movements_ref_check"),
