@@ -644,6 +644,16 @@ def market_open() -> bool:
     return os.environ.get("APP_ENV", "local").strip().lower() in MARKET_ENVS
 
 
+def market_demo() -> bool:
+    """
+    Маркетплейс — ещё демо: открыт, но не на боевом. Страницы показывают
+    полосу «Демо-версия»: товары и продавцы условные, заказы не исполняются.
+    Когда маркетплейс откроют на боевом (production в MARKET_ENVS), полосы
+    там не будет сама.
+    """
+    return market_open() and os.environ.get("APP_ENV", "local").strip().lower() != "production"
+
+
 def shared(ctx: Context) -> dict[str, Any]:
     """Общие пропсы — ключи и порядок HandleInertiaRequests::share."""
     user = ctx.user
@@ -719,6 +729,8 @@ def shared(ctx: Context) -> dict[str, Any]:
         # Маркетплейс пока демо: на боевом закрыт (savdex/web/market.py),
         # и ссылки на него в шапке нет
         "market": market_open(),
+        # Маркетплейс ещё демо — полоса «Демо-версия» на его страницах
+        "marketDemo": market_demo(),
         # Адреса маркетплейса здесь: base — «» на его своём адресе
         # (MARKET_DOMAIN, страницы с корня), «/market» на основном;
         # site — основной сайт, market — адрес маркетплейса или null

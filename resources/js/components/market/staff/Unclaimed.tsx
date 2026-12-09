@@ -4,7 +4,7 @@ import { SampleNote } from '@/layouts/StaffLayout';
 import { cn } from '@/lib/cn';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { UnclaimedOrder } from '@/market/staff/contract';
+import type { ReturnBatch, StaffAnswer, UnclaimedOrder } from '@/market/staff/contract';
 import { staffAction, useStaffData } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { ptUnclaimedText } from '@/market/text/pt-unclaimed';
@@ -16,15 +16,15 @@ interface Unclaimed {
 
 const sampleUnclaimed = (): Unclaimed => ({
     orders: [
-        { number: 'D4XK8MP2RT', places: 1, reason: { code: 'expired', text: 'Не забрали за 7 дней' }, readyAt: hoursAgo(24 * 7 + 5), returnBatch: null },
-        { number: 'N6TQ3HW9ZB', places: 2, reason: { code: 'expired', text: 'Не забрали за 7 дней' }, readyAt: hoursAgo(24 * 8), returnBatch: null },
-        { number: 'F2JL7VC5QE', places: 1, reason: { code: 'refused', text: 'Отказ при получении' }, readyAt: hoursAgo(26), returnBatch: null },
-        { number: 'Y8BR4GN6KA', places: 3, reason: { code: 'expired', text: 'Не забрали за 7 дней' }, readyAt: hoursAgo(24 * 9), returnBatch: 'RT2111B7' },
+        { number: 'D4XK8MP2RT', places: null, reason: { code: 'expired', text: 'Не забрали в срок' }, readyAt: hoursAgo(24 * 7 + 5), returnBatch: null },
+        { number: 'N6TQ3HW9ZB', places: null, reason: { code: 'expired', text: 'Не забрали в срок' }, readyAt: hoursAgo(24 * 8), returnBatch: null },
+        { number: 'F2JL7VC5QE', places: null, reason: { code: 'refused', text: 'Отказ при получении' }, readyAt: hoursAgo(26), returnBatch: null },
+        { number: 'Y8BR4GN6KA', places: null, reason: { code: 'expired', text: 'Не забрали в срок' }, readyAt: hoursAgo(24 * 9), returnBatch: 'V8RT2KB7XA' },
     ],
 });
 
 /** Номер возвратной партии в образце — на настоящих данных его даёт сервер. */
-const sampleBatchNumber = (): string => `RT${Date.now().toString(36).slice(-6).toUpperCase()}`;
+const sampleBatchNumber = (): string => `V${Date.now().toString(36).slice(-9).toUpperCase()}`;
 
 /**
  * «Невостребованные» (пункт выдачи): не забрали за 7 дней и отказы при
@@ -53,13 +53,14 @@ export function Unclaimed() {
 
         setBusy(true);
 
-        const result = await staffAction('point/returns/create', { orders: picked }, data.sample, S.sampleDone);
+        const result = await staffAction<StaffAnswer<'batch', ReturnBatch>>('point/returns/create', { orders: picked }, data.sample, S.sampleDone);
 
         setBusy(false);
 
         if (result === null) return;
 
-        const batch = sampleBatchNumber();
+        // На настоящих данных patch перечитает список; номер партии — с сервера
+        const batch = result === 'sample' ? sampleBatchNumber() : result.batch.number;
 
         setChosen([]);
         data.patch((current) => ({ orders: current.orders.map((o) => (picked.includes(o.number) ? { ...o, returnBatch: batch } : o)) }));

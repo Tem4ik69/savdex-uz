@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn';
 import { SampleNote } from '@/layouts/StaffLayout';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { PickingOrder, StaffStatus } from '@/market/staff/contract';
+import type { PickingOrder, StaffAnswer, StaffStatus } from '@/market/staff/contract';
 import { staffAction, useStaffData, type StaffData } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { staffText } from '@/market/text/staff';
@@ -18,11 +18,11 @@ const TONE: Record<PickingCode, string> = { paid: 'mk-pill--warn', assembling: '
 
 const status = (code: PickingCode): StaffStatus<PickingCode> => ({ code, text: lang(pickingText).status[code] });
 
-/** Образец ответа GET warehouse/picking — пока адреса нет. */
+/** Образец ответа GET warehouse/picking — где сервер отвечает 404. */
 const samplePicking = (): { orders: PickingOrder[] } => ({
     orders: [
         {
-            number: 'SX-24117',
+            number: 'K4RT7NQ2XB',
             status: status('paid'),
             pickupPoint: { code: 'demo-chilanzar', name: 'BTS Чиланзар' },
             items: [
@@ -32,7 +32,7 @@ const samplePicking = (): { orders: PickingOrder[] } => ({
             createdAt: hoursAgo(3),
         },
         {
-            number: 'SX-24109',
+            number: 'M8VC3HP6ZD',
             status: status('assembling'),
             pickupPoint: { code: 'demo-yunusabad', name: 'BTS Юнусабад' },
             items: [
@@ -43,14 +43,14 @@ const samplePicking = (): { orders: PickingOrder[] } => ({
             createdAt: hoursAgo(5),
         },
         {
-            number: 'SX-24121',
+            number: 'T2JW9LE5QA',
             status: status('paid'),
             pickupPoint: { code: 'demo-yunusabad', name: 'BTS Юнусабад' },
             items: [{ variantId: 230, title: 'Казан чугунный 12 л', options: '', sku: 'TM-KZN-12', cell: null, quantity: 1 }],
             createdAt: hoursAgo(1),
         },
         {
-            number: 'SX-24098',
+            number: 'B6XN4KF8RC',
             status: status('assembled'),
             pickupPoint: { code: 'demo-chilanzar', name: 'BTS Чиланзар' },
             items: [{ variantId: 205, title: 'Чайник электрический 1,7 л', options: '', sku: 'TM-KTL-17', cell: 'C-11-1', quantity: 2 }],
@@ -87,7 +87,7 @@ export function Picking() {
     async function start(order: PickingOrder) {
         setBusy(order.number);
 
-        const result = await staffAction(`warehouse/picking/${order.number}/start`, {}, picking.sample, S.sampleDone);
+        const result = await staffAction<StaffAnswer<'order', PickingOrder>>(`warehouse/picking/${order.number}/start`, {}, picking.sample, S.sampleDone);
 
         setBusy(null);
 
@@ -99,7 +99,8 @@ export function Picking() {
     async function done(order: PickingOrder) {
         setBusy(order.number);
 
-        const result = await staffAction(`warehouse/picking/${order.number}/done`, { places }, picking.sample, S.sampleDone);
+        // «Собран» на сервере ещё нет (404): говорим, как быть, а не «не получилось»
+        const result = await staffAction(`warehouse/picking/${order.number}/done`, { places }, picking.sample, S.sampleDone, undefined, { missing: L.doneLater });
 
         setBusy(null);
 

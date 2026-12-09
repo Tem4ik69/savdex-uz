@@ -1896,6 +1896,17 @@ button.notif-row:hover{box-shadow:var(--sh-hover);border-color:var(--primary-500
 .subnav .subnav-post{color:var(--text-muted)}
 .subnav .subnav-post:hover{color:var(--primary-600)}
 .subnav-post svg{width:19px;height:19px}
+/* Маркетплейс — кнопкой, а не ссылкой в ряд: синяя плашка со значком
+   магазина и красной меткой «демо», пока он не запущен */
+.subnav a.subnav-market{display:inline-flex;align-items:center;gap:7px;margin-right:8px;padding:7px 14px;
+  color:#fff;font-weight:700;background:linear-gradient(135deg,var(--primary-600),var(--primary-700));
+  box-shadow:0 4px 12px -4px rgb(37 99 235/.55);transition:transform var(--t-fast),box-shadow var(--t-fast)}
+.subnav a.subnav-market:hover,.subnav a.subnav-market[aria-current="page"]{color:#fff;background:linear-gradient(135deg,var(--primary-700),var(--primary-900));
+  transform:translateY(-1px);box-shadow:0 6px 16px -4px rgb(37 99 235/.65)}
+.subnav a.subnav-market svg{width:17px;height:17px}
+.subnav-market__demo{font-size:10px;font-weight:800;line-height:1;text-transform:uppercase;letter-spacing:.06em;
+  color:#fff;background:#ef4444;border-radius:999px;padding:3px 7px}
+.mobile-menu-inner a.mobile-market{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--primary-700);background:var(--primary-50);border-radius:var(--r-btn)}
 
 /* Поиск на телефоне: отдельная строка под шапкой */
 .hd-search-mobile{display:none;padding:0 0 10px}

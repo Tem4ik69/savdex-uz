@@ -47,3 +47,6 @@ class Command(BaseCommand):
 
         if market["pickup_points"]:
             self.stdout.write(f"Пункты выдачи: {market['pickup_points']}")
+
+        if market["photos"]:
+            self.stdout.write(f"Фото демо-товаров: {market['photos']}")

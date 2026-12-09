@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn';
 import { SampleNote } from '@/layouts/StaffLayout';
 import { lang, marketLocale } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { ReturnBatch, StaffStatus } from '@/market/staff/contract';
+import type { BatchPoint, BatchWarehouse, ReturnBatch, StaffAnswer, StaffStatus } from '@/market/staff/contract';
 import { staffAction, useStaffData } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { staffText } from '@/market/text/staff';
@@ -20,45 +20,53 @@ interface Count {
 
 const status = (code: ReturnCode): StaffStatus<ReturnCode> => ({ code, text: lang(returnsText).status[code] });
 
-/** Образец GET warehouse/returns. Причина — текст с сервера на языке страницы. */
-const sampleReturns = (): { batches: ReturnBatch[] } => {
+const WAREHOUSE: BatchWarehouse = { code: 'bts-tashkent', name: 'Склад BTS, Ташкент' };
+const CHILANZAR: BatchPoint = { code: 'demo-chilanzar', name: 'BTS Чиланзар', address: 'Чиланзарский район, ул. Бунёдкор, 12' };
+const YUNUSABAD: BatchPoint = { code: 'demo-yunusabad', name: 'BTS Юнусабад', address: 'Юнусабадский район, ул. Амира Темура, 107' };
+
+/** Образец GET warehouse/returns. Причина — причина отмены заказа текстом, как записана. */
+const sampleReturns = (): { returns: ReturnBatch[] } => {
     const ru = marketLocale() === 'ru';
 
     return {
-        batches: [
+        returns: [
             {
-                number: 'V-0057',
+                number: 'V7GT3KM9XA',
                 status: status('sent'),
-                pickupPoint: { name: 'BTS Чиланзар' },
+                warehouse: WAREHOUSE,
+                pickupPoint: CHILANZAR,
                 orders: [
                     {
-                        number: 'SX-23980',
-                        reason: ru ? 'Не забрали за 7 дней' : '7 kun ichida olib ketilmadi',
+                        number: 'R2HW8NC4TB',
+                        reason: ru ? 'не забран за 7 дн.' : '7 kun ichida olib ketilmadi',
                         items: [
-                            { variantId: 101, title: 'Плед флисовый 150×200', options: 'Бежевый', sku: 'ST-PLD-150-BG', quantity: 1 },
-                            { variantId: 140, title: 'Рюкзак городской 25 л', options: 'Серый', sku: 'ST-BP-25-GR', quantity: 1 },
+                            { variantId: 101, title: 'Плед флисовый 150×200', options: 'Бежевый', sku: 'ST-PLD-150-BG', cell: null, quantity: 1 },
+                            { variantId: 140, title: 'Рюкзак городской 25 л', options: 'Серый', sku: 'ST-BP-25-GR', cell: null, quantity: 1 },
                         ],
                     },
                     {
-                        number: 'SX-24006',
-                        reason: ru ? 'Отказ при получении: не тот цвет' : 'Olishda rad etildi: rangi boshqa',
-                        items: [{ variantId: 210, title: 'Наушники беспроводные', options: 'Чёрные', sku: 'TM-HP-BT5-BK', quantity: 2 }],
+                        number: 'F6QX3LE9MC',
+                        reason: ru ? 'отказ при получении: не тот цвет' : 'olishda rad etildi: rangi boshqa',
+                        items: [{ variantId: 210, title: 'Наушники беспроводные', options: 'Чёрные', sku: 'TM-HP-BT5-BK', cell: null, quantity: 2 }],
                     },
                 ],
                 sentAt: hoursAgo(6),
+                receivedAt: null,
             },
             {
-                number: 'V-0051',
+                number: 'V3PD8RJ5WE',
                 status: status('received'),
-                pickupPoint: { name: 'BTS Юнусабад' },
+                warehouse: WAREHOUSE,
+                pickupPoint: YUNUSABAD,
                 orders: [
                     {
-                        number: 'SX-23911',
-                        reason: ru ? 'Отказ при получении: вмятина на корпусе' : 'Olishda rad etildi: korpusida pachoq',
-                        items: [{ variantId: 205, title: 'Чайник электрический 1,7 л', options: '', sku: 'TM-KTL-17', quantity: 1 }],
+                        number: 'Z4KN7TA2HF',
+                        reason: ru ? 'отказ при получении: вмятина на корпусе' : 'olishda rad etildi: korpusida pachoq',
+                        items: [{ variantId: 205, title: 'Чайник электрический 1,7 л', options: '', sku: 'TM-KTL-17', cell: null, quantity: 1 }],
                     },
                 ],
                 sentAt: hoursAgo(50),
+                receivedAt: hoursAgo(44),
             },
         ],
     };
@@ -75,10 +83,10 @@ const key = (order: string, variantId: number) => `${order}:${variantId}`;
 export function Returns() {
     const L = lang(returnsText);
     const S = lang(staffText);
-    const returns = useStaffData<{ batches: ReturnBatch[] }>('warehouse/returns', sampleReturns);
+    const returns = useStaffData<{ returns: ReturnBatch[] }>('warehouse/returns', sampleReturns);
     const [counts, setCounts] = useState<Record<string, Count>>({});
     const [busy, setBusy] = useState<string | null>(null);
-    const batches = [...(returns.data?.batches ?? [])].sort((a, b) => Number(a.status.code === 'received') - Number(b.status.code === 'received'));
+    const batches = [...(returns.data?.returns ?? [])].sort((a, b) => Number(a.status.code === 'received') - Number(b.status.code === 'received'));
 
     const countOf = (order: string, variantId: number, quantity: number): Count => counts[key(order, variantId)] ?? { good: quantity, defect: 0 };
 
@@ -101,13 +109,14 @@ export function Returns() {
 
         setBusy(batch.number);
 
-        const result = await staffAction(`warehouse/returns/${batch.number}/receive`, { items }, returns.sample, S.sampleDone);
+        // Сервер пока принимает возврат целиком годным: брак больше нуля — 422 с текстом (его и покажем)
+        const result = await staffAction<StaffAnswer<'batch', ReturnBatch>>(`warehouse/returns/${batch.number}/receive`, { items }, returns.sample, S.sampleDone);
 
         setBusy(null);
 
         if (result === null) return;
 
-        returns.patch((d) => ({ batches: d.batches.map((b) => (b.number === batch.number ? { ...b, status: status('received') } : b)) }));
+        returns.patch((d) => ({ returns: d.returns.map((b) => (b.number === batch.number ? { ...b, status: status('received'), receivedAt: new Date().toISOString() } : b)) }));
     }
 
     return (
@@ -137,7 +146,7 @@ export function Returns() {
                                     <h3>{batch.number}</h3>
                                     <span className="mk-muted">
                                         {L.from(batch.pickupPoint.name)}
-                                        {batch.sentAt && ` · ${L.sentAt(when(batch.sentAt))}`}
+                                        {batch.receivedAt ? ` · ${L.receivedAt(when(batch.receivedAt))}` : batch.sentAt && ` · ${L.sentAt(when(batch.sentAt))}`}
                                     </span>
                                 </div>
                                 <span className={cn('mk-pill', open ? 'mk-pill--warn' : 'mk-pill--ok')}>{batch.status.text}</span>
@@ -145,7 +154,7 @@ export function Returns() {
                             {batch.orders.map((order) => (
                                 <div key={order.number} className="mk-wh2-return">
                                     <p>
-                                        <b>{order.number}</b> <span className="mk-muted">{order.reason}</span>
+                                        <b>{order.number}</b> {order.reason && <span className="mk-muted">{order.reason}</span>}
                                     </p>
                                     <ul className="mk-wh2-lines">
                                         {order.items.map((item) => {
@@ -193,6 +202,7 @@ export function Returns() {
                     );
                 })}
             </div>
+            {!returns.sample && returns.data && batches.some((b) => b.status.code === 'sent') && <p className="mk-hint">{L.wholeGood}</p>}
             <p className="mk-hint">{L.hint}</p>
         </>
     );

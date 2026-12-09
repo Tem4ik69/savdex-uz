@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn';
 import { SampleNote } from '@/layouts/StaffLayout';
 import { lang } from '@/market/lang';
 import { when } from '@/market/orders';
-import type { Shipment, StaffStatus } from '@/market/staff/contract';
+import type { BatchWarehouse, ReadyPoint, Shipment, StaffAnswer, StaffStatus } from '@/market/staff/contract';
 import { staffAction, useStaffData } from '@/market/staff/data';
 import { hoursAgo } from '@/market/staff/samples';
 import { staffText } from '@/market/text/staff';
@@ -13,15 +13,11 @@ import { shipmentsText } from '@/market/text/wh-shipments';
 
 type ShipmentCode = Shipment['status']['code'];
 
-interface ReadyPoint {
-    code: string;
-    name: string;
-    orders: number;
-}
-
 const TONE: Record<ShipmentCode, string> = { draft: 'mk-pill--off', sent: 'mk-pill--warn', delivered: 'mk-pill--ok' };
 
 const status = (code: ShipmentCode): StaffStatus<ShipmentCode> => ({ code, text: lang(shipmentsText).status[code] });
+
+const WAREHOUSE: BatchWarehouse = { code: 'bts-tashkent', name: 'Склад BTS, Ташкент' };
 
 const POINTS: Record<string, { code: string; name: string; address: string }> = {
     'demo-chilanzar': { code: 'demo-chilanzar', name: 'BTS Чиланзар', address: 'Чиланзарский район, ул. Бунёдкор, 12' },
@@ -40,24 +36,26 @@ const sampleReady = (): { points: ReadyPoint[] } => ({
 const sampleShipments = (): { shipments: Shipment[] } => ({
     shipments: [
         {
-            number: 'P-0412',
+            number: 'P8KD3RX5TA',
             status: status('sent'),
+            warehouse: WAREHOUSE,
             pickupPoint: POINTS['demo-yunusabad'],
             orders: [
-                { number: 'SX-24071', places: 1 },
-                { number: 'SX-24075', places: 2 },
+                { number: 'H7QM2WC9LB', places: null, problem: null },
+                { number: 'N3XT8FJ4RD', places: null, problem: null },
             ],
             sentAt: hoursAgo(4),
             deliveredAt: null,
         },
         {
-            number: 'P-0409',
+            number: 'P4VN7HE2QC',
             status: status('delivered'),
+            warehouse: WAREHOUSE,
             pickupPoint: POINTS['demo-chilanzar'],
             orders: [
-                { number: 'SX-24012', places: 1 },
-                { number: 'SX-24019', places: 1 },
-                { number: 'SX-24030', places: 3 },
+                { number: 'D5RK9TB3XE', places: null, problem: null },
+                { number: 'G2LW6QN8MF', places: null, problem: 'проблема при приёмке' },
+                { number: 'Y9CJ4PZ7KG', places: null, problem: null },
             ],
             sentAt: hoursAgo(28),
             deliveredAt: hoursAgo(25),
@@ -65,7 +63,9 @@ const sampleShipments = (): { shipments: Shipment[] } => ({
     ],
 });
 
-const placesOf = (shipment: Shipment): number => shipment.orders.reduce((total, order) => total + order.places, 0);
+/** Мест всего; null — у какого-то заказа мест нет (в схеме их пока нет вовсе). */
+const placesOf = (shipment: Shipment): number | null =>
+    shipment.orders.reduce<number | null>((total, order) => (total === null || order.places === null ? null : total + order.places), 0);
 
 /**
  * Склад, «Отгрузки»: по пунктам — сколько собранных заказов ждёт, «Сформировать
@@ -93,7 +93,7 @@ export function Shipments() {
     async function create(point: ReadyPoint) {
         setBusy(point.code);
 
-        const result = await staffAction('warehouse/shipments/create', { pickupPoint: point.code }, ready.sample, S.sampleDone);
+        const result = await staffAction<StaffAnswer<'shipment', Shipment>>('warehouse/shipments/create', { pickupPoint: point.code }, ready.sample, S.sampleDone);
 
         setBusy(null);
 
@@ -104,10 +104,11 @@ export function Shipments() {
             // Номера образца — условные: настоящие даст сервер
             const seed = Date.now() % 10000;
             const shipment: Shipment = {
-                number: `P-${String(seed).padStart(4, '0')}`,
+                number: `P${String(seed).padStart(4, '0')}SAMPLE`,
                 status: status('draft'),
+                warehouse: WAREHOUSE,
                 pickupPoint: POINTS[point.code] ?? { code: point.code, name: point.name, address: '' },
-                orders: Array.from({ length: point.orders }, (_, i) => ({ number: `SX-${30000 + ((seed * 7 + i) % 9999)}`, places: i === 0 ? 2 : 1 })),
+                orders: Array.from({ length: point.orders }, (_, i) => ({ number: `S${String(30000 + ((seed * 7 + i) % 9999)).padStart(5, '0')}DEMO`, places: null, problem: null })),
                 sentAt: null,
                 deliveredAt: null,
             };
@@ -121,7 +122,7 @@ export function Shipments() {
 
         setBusy(shipment.number);
 
-        const result = await staffAction(`warehouse/shipments/${shipment.number}/send`, {}, list.sample, S.sampleDone);
+        const result = await staffAction<StaffAnswer<'shipment', Shipment>>(`warehouse/shipments/${shipment.number}/send`, {}, list.sample, S.sampleDone);
 
         setBusy(null);
 
@@ -187,6 +188,7 @@ export function Shipments() {
                                     {shipment.orders.map((order) => (
                                         <li key={order.number}>
                                             <b>{order.number}</b> <span>{S.places(order.places)}</span>
+                                            {order.problem && <small className="mk-low"> · {order.problem}</small>}
                                         </li>
                                     ))}
                                 </ul>
@@ -221,6 +223,9 @@ function PackingList({ shipment }: { shipment: Shipment }) {
         <div className="mk-wh2-print" aria-hidden>
             <h1>{L.sheetTitle(shipment.number)}</h1>
             <p className="mk-wh2-print__to">
+                <span>{L.sheetFrom}:</span> <b>{shipment.warehouse.name}</b>
+            </p>
+            <p className="mk-wh2-print__to">
                 <span>{L.sheetTo}:</span> <b>{shipment.pickupPoint.name}</b>
                 {shipment.pickupPoint.address && <small>{shipment.pickupPoint.address}</small>}
             </p>
@@ -237,7 +242,7 @@ function PackingList({ shipment }: { shipment: Shipment }) {
                     {shipment.orders.map((order) => (
                         <tr key={order.number}>
                             <td>{order.number}</td>
-                            <td>{order.places}</td>
+                            <td>{order.places ?? '—'}</td>
                             <td />
                         </tr>
                     ))}
