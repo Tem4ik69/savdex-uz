@@ -370,6 +370,10 @@ def test_ночная_сверка_видит_брак_мимо_движений
     [
         ("writeoff", -1, {}, "market_stock_movements_ref_check"),
         ("return_to_seller", -1, {}, "market_stock_movements_ref_check"),
+        # Миграция 2026_12_08_100000: «по одной причине», без заявки, — нельзя
+        ("writeoff", -1, {"reason": "разбит"}, "market_stock_movements_ref_check"),
+        ("return_to_seller", -1, {"reason": "продавец забрал"}, "market_stock_movements_ref_check"),
+        ("writeoff", -1, {"grade": "defect", "reason": "брак"}, "market_stock_movements_ref_check"),
         ("adjust", 1, {"writeoff_id": 999_999, "reason": "?"}, "market_stock_movements_ref_check"),
         ("adjust", 1, {"grade": "broken", "reason": "?"}, "market_stock_movements_grade_check"),
     ],
