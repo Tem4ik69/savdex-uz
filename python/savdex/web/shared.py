@@ -644,6 +644,23 @@ def market_open() -> bool:
     return os.environ.get("APP_ENV", "local").strip().lower() in MARKET_ENVS
 
 
+#: Окружения, где маркетплейс до запуска открыт только на просмотр — бета:
+#: в шапке «Маркетплейс beta» ведёт на «Скоро откроется», а оттуда можно
+#: посмотреть каталог и товары. Только настоящие товары (демо на боевом не
+#: заводится: savdex/demo.py); корзина, заказы, оплата, кабинеты продавца
+#: и сотрудников закрыты (savdex/web/market.py, savdex/market/urls.py).
+#: Когда маркетплейс запустят, production переедет в MARKET_ENVS, и бета
+#: выключится сама.
+MARKET_PREVIEW_ENVS = frozenset({"production"})
+
+
+def market_preview() -> bool:
+    """Маркетплейс на этом сервере — бета: только просмотр (MARKET_PREVIEW_ENVS)."""
+    env = os.environ.get("APP_ENV", "local").strip().lower()
+
+    return env in MARKET_PREVIEW_ENVS and env not in MARKET_ENVS
+
+
 def market_demo() -> bool:
     """
     Маркетплейс — ещё демо: открыт, но не на боевом. Страницы показывают
@@ -731,6 +748,8 @@ def shared(ctx: Context) -> dict[str, Any]:
         "market": market_open(),
         # Маркетплейс ещё демо — полоса «Демо-версия» на его страницах
         "marketDemo": market_demo(),
+        # Бета на боевом: «Маркетплейс beta» в шапке, только просмотр
+        "marketPreview": market_preview(),
         # Адреса маркетплейса здесь: base — «» на его своём адресе
         # (MARKET_DOMAIN, страницы с корня), «/market» на основном;
         # site — основной сайт, market — адрес маркетплейса или null

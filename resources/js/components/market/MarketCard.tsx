@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { localize } from '@/lib/locale';
 import { rating, sum } from '@/market/format';
 import { lang } from '@/market/lang';
+import { useMarketPreview } from '@/market/preview';
 import { addProductToCart, cartLines, toggleFavorite, useCart, useFavorites } from '@/market/store';
 import type { MarketProduct } from '@/market/types';
 import { cardText } from '@/market/text/card';
@@ -24,6 +25,8 @@ import { routes } from '@/routes';
  */
 export function MarketCard({ product }: { product: MarketProduct }) {
     const L = lang(cardText);
+    // Бета на боевом: только просмотр — без сердечка и «В корзину»
+    const preview = useMarketPreview();
     const inCart = cartLines(useCart()).some((line) => line.productId === product.id);
     const liked = useFavorites().includes(product.id);
     const [busy, setBusy] = useState(false);
@@ -45,15 +48,17 @@ export function MarketCard({ product }: { product: MarketProduct }) {
             <div className="mk-card__ph">
                 <MarketPhoto image={product.image} id={product.id} category={product.category} />
                 {out && <span className="mk-card__out">{L.outOfStock}</span>}
-                <button
-                    type="button"
-                    className="mk-fav"
-                    aria-pressed={liked}
-                    aria-label={liked ? L.favRemove : L.favAdd}
-                    onClick={() => void toggleFavorite(product.id)}
-                >
-                    <Heart size={17} aria-hidden />
-                </button>
+                {!preview && (
+                    <button
+                        type="button"
+                        className="mk-fav"
+                        aria-pressed={liked}
+                        aria-label={liked ? L.favRemove : L.favAdd}
+                        onClick={() => void toggleFavorite(product.id)}
+                    >
+                        <Heart size={17} aria-hidden />
+                    </button>
+                )}
             </div>
             <div className="mk-card__body">
                 <div className="mk-card__price">
@@ -75,16 +80,18 @@ export function MarketCard({ product }: { product: MarketProduct }) {
                         product.sellerName
                     )}
                 </div>
-                <button
-                    type="button"
-                    className={cn('mk-card__cart', inCart && 'is-in')}
-                    disabled={out || busy}
-                    aria-label={inCart ? L.inCartLabel(product.title) : L.toCartLabel(product.title)}
-                    onClick={() => void toCart()}
-                >
-                    {inCart ? <Check size={17} aria-hidden /> : <ShoppingCart size={17} aria-hidden />}
-                    <span>{out ? L.outOfStock : inCart ? L.inCart : L.toCart}</span>
-                </button>
+                {!preview && (
+                    <button
+                        type="button"
+                        className={cn('mk-card__cart', inCart && 'is-in')}
+                        disabled={out || busy}
+                        aria-label={inCart ? L.inCartLabel(product.title) : L.toCartLabel(product.title)}
+                        onClick={() => void toCart()}
+                    >
+                        {inCart ? <Check size={17} aria-hidden /> : <ShoppingCart size={17} aria-hidden />}
+                        <span>{out ? L.outOfStock : inCart ? L.inCart : L.toCart}</span>
+                    </button>
+                )}
             </div>
         </article>
     );

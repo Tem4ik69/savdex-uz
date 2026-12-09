@@ -702,3 +702,23 @@ img.mk-seller__logo,img.mk-shop__logo{object-fit:cover}
 .mk-logo__demo{align-self:center;font-style:normal;font-size:10px;font-weight:800;line-height:1;letter-spacing:.06em;text-transform:uppercase;
   color:#fff;background:#f97316;padding:4px 7px;border-radius:999px}
 @media (max-width:640px){.mk-demo p{font-size:12.5px}}
+
+/* Бета на боевом до запуска (marketPreview): полоса, значок у логотипа,
+   строка вместо «В корзину» и страница «Скоро откроется» (Тимур, 09.12) */
+.mk-demo--beta{background:linear-gradient(90deg,#2563eb,#7c3aed)}
+.mk-logo__demo--beta{background:#2563eb}
+.mk-beta-note{margin:0;padding:12px 14px;border-radius:12px;background:#eff6ff;color:#1e40af;font-weight:600;font-size:14px;line-height:1.45}
+.mk-soon{display:flex;justify-content:center;padding:56px 16px 72px;background:linear-gradient(180deg,#eff6ff 0%,#fff 70%)}
+.mk-soon__card{position:relative;width:100%;max-width:620px;background:#fff;border:1px solid var(--border);border-radius:20px;padding:36px 32px;
+  box-shadow:0 10px 30px rgba(15,23,42,.06);display:flex;flex-direction:column;align-items:flex-start;gap:14px}
+.mk-soon__icon{display:grid;place-items:center;width:56px;height:56px;border-radius:16px;background:var(--primary-700);color:#fff}
+.mk-soon__badge{position:absolute;top:24px;right:24px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:#2563eb;padding:5px 9px;border-radius:999px}
+.mk-soon h1{margin:6px 0 0;font-size:28px;line-height:1.2;font-weight:800;color:var(--text)}
+.mk-soon__lead{margin:0;font-size:16px;line-height:1.55;color:var(--text-muted,#475569)}
+.mk-soon__points{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.mk-soon__points li{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.mk-soon__points svg{flex:none;color:#16a34a}
+.mk-soon__actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
+.mk-soon__actions small{color:var(--text-muted,#64748b);font-size:13px}
+.mk-soon__back{margin-top:6px;font-size:14px;font-weight:600;color:var(--primary-700)}
+@media (max-width:640px){.mk-soon{padding:28px 16px 48px}.mk-soon__card{padding:28px 20px}.mk-soon h1{font-size:23px}.mk-soon__actions .mk-btn{width:100%}}

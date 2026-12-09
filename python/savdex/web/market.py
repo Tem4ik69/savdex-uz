@@ -21,7 +21,7 @@ from django.http import HttpRequest, HttpResponse
 from savdex.web import fallback, inertia
 from savdex.web.request import context
 from savdex.web.seo import Seo
-from savdex.web.shared import Context, market_open
+from savdex.web.shared import Context, market_open, market_preview
 
 #: Строка отбора каталога длиннее не бывает: адрес с фильтрами короче
 _SEARCH_LIMIT = 2000
@@ -38,6 +38,7 @@ _TITLES: dict[str, tuple[str, str]] = {
     "order": ("Заказ", "Buyurtma"),
     "sell": ("Стать продавцом", "Sotuvchi bo‘lish"),
     "seller": ("Кабинет продавца", "Sotuvchi kabineti"),
+    "soon": ("Скоро откроется", "Tez orada ochiladi"),
     "warehouse": ("Склад", "Ombor"),
     "point": ("Пункт выдачи", "Topshirish punkti"),
 }
@@ -90,11 +91,18 @@ def _seo(ctx: Context, title: str) -> Seo:
 
 
 def _page(
-    request: HttpRequest, component: str, page: str, props: dict[str, object]
+    request: HttpRequest,
+    component: str,
+    page: str,
+    props: dict[str, object],
+    *,
+    preview: bool = False,
 ) -> HttpResponse:
-    # На боевом маркетплейс не показывается, пока не запущен: адреса
-    # отвечают «страница не найдена»
-    if not market_open():
+    # Пока маркетплейс не запущен, на боевом он — бета (market_preview):
+    # открыты только страницы просмотра (preview=True) — главная, каталог,
+    # товар, продавец. Где покупают, продают или работают — «страница не
+    # найдена»
+    if not (market_open() or (preview and market_preview())):
         return fallback.page_not_found(request)
 
     ctx = context(request)
@@ -106,7 +114,7 @@ def _page(
 
 
 def home(request: HttpRequest) -> HttpResponse:
-    return _page(request, "market/Home", "home", {})
+    return _page(request, "market/Home", "home", {}, preview=True)
 
 
 def catalog(request: HttpRequest) -> HttpResponse:
@@ -115,11 +123,11 @@ def catalog(request: HttpRequest) -> HttpResponse:
     # отбрасывает непонятное, разбирать адрес дважды незачем
     search = request.META.get("QUERY_STRING", "")[:_SEARCH_LIMIT]
 
-    return _page(request, "market/Catalog", "catalog", {"search": search})
+    return _page(request, "market/Catalog", "catalog", {"search": search}, preview=True)
 
 
 def product(request: HttpRequest, slug: str) -> HttpResponse:
-    return _page(request, "market/Product", "home", {"slug": slug})
+    return _page(request, "market/Product", "home", {"slug": slug}, preview=True)
 
 
 def cart(request: HttpRequest) -> HttpResponse:
@@ -140,7 +148,16 @@ def order(request: HttpRequest, number: str) -> HttpResponse:
 
 
 def shop(request: HttpRequest, slug: str) -> HttpResponse:
-    return _page(request, "market/Shop", "home", {"slug": slug})
+    return _page(request, "market/Shop", "home", {"slug": slug}, preview=True)
+
+
+def soon(request: HttpRequest) -> HttpResponse:
+    """
+    «Маркетплейс скоро откроется» — сюда ведёт «Маркетплейс beta» из шапки
+    на боевом; ниже — «Посмотреть, как будет выглядеть». Открыта и там, где
+    маркетплейс уже работает (тестовый), — чтобы её можно было проверить.
+    """
+    return _page(request, "market/Soon", "soon", {}, preview=True)
 
 
 def sell(request: HttpRequest) -> HttpResponse:

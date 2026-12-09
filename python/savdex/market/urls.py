@@ -215,15 +215,40 @@ urlpatterns = [
 ]
 
 
-def _open_only(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
-    """Пока маркетплейс не запущен (savdex.web.shared.market_open) — 404, как у страниц."""
+#: Что отдаёт бета на боевом (savdex.web.shared.market_preview) — только
+#: чтение для страниц просмотра: категории, каталог, подсказки, баннеры,
+#: товар, страница продавца. Корзина, избранное, заказы, оплата, кабинеты
+#: продавца и сотрудников в бете — 404, как до запуска
+_PREVIEW_READ = frozenset(
+    {
+        "market.api.categories",
+        "market.api.category.attributes",
+        "market.api.catalog",
+        "market.api.suggest",
+        "market.api.banners",
+        "market.api.product",
+        "market.api.seller",
+    }
+)
+
+
+def _open_only(
+    view: Callable[..., HttpResponse], *, preview: bool = False
+) -> Callable[..., HttpResponse]:
+    """
+    Пока маркетплейс не запущен (savdex.web.shared.market_open) — 404, как у
+    страниц. В бете (market_preview) адреса из _PREVIEW_READ отвечают, но
+    только на чтение (GET, HEAD).
+    """
 
     @wraps(view)
     def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         from savdex.web import fallback
-        from savdex.web.shared import market_open
+        from savdex.web.shared import market_open, market_preview
 
-        if not market_open():
+        reading = request.method in ("GET", "HEAD")
+
+        if not (market_open() or (preview and reading and market_preview())):
             return fallback.page_not_found(request)
 
         return view(request, *args, **kwargs)
@@ -232,7 +257,11 @@ def _open_only(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]
 
 
 def _gated(route: URLPattern) -> URLPattern:
-    return re_path(route.pattern.regex.pattern, _open_only(route.callback), name=route.name)
+    return re_path(
+        route.pattern.regex.pattern,
+        _open_only(route.callback, preview=route.name in _PREVIEW_READ),
+        name=route.name,
+    )
 
 
 # Каждый адрес из списка выше — за проверкой «маркетплейс открыт».

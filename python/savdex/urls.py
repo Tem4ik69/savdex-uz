@@ -133,6 +133,7 @@ urlpatterns = [
         name="market.shop",
     ),
     re_path(r"^(?:(?:uz|en|zh|tr)/)?market/sell$", market.sell, name="market.sell"),
+    re_path(r"^(?:(?:uz|en|zh|tr)/)?market/soon$", market.soon, name="market.soon"),
     re_path(r"^(?:(?:uz|en|zh|tr)/)?market/seller$", market.seller, name="market.seller"),
     re_path(
         r"^(?:(?:uz|en|zh|tr)/)?market/warehouse$",
