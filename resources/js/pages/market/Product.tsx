@@ -7,6 +7,7 @@ import { MarketLayout } from '@/layouts/MarketLayout';
 import { useApi } from '@/market/api';
 import { rating } from '@/market/format';
 import { lang } from '@/market/lang';
+import { useMarketPreview } from '@/market/preview';
 import { addToCart, cartLines, toggleFavorite, useCart, useFavorites } from '@/market/store';
 import type { MarketListing, MarketOffer, MarketProductPage } from '@/market/types';
 import { productText } from '@/market/text/product';
@@ -80,6 +81,8 @@ function offerFor(product: MarketProductPage, chosen: Record<string, string>): M
 
 function Loaded({ product }: { product: MarketProductPage }) {
     const L = lang(productText);
+    // Бета на боевом: только просмотр — вместо «В корзину» строка о запуске
+    const preview = useMarketPreview();
     const cart = useCart();
     const favorites = useFavorites();
     // Сердечко переключают и на других карточках страницы — источник один, общий список;
@@ -196,37 +199,43 @@ function Loaded({ product }: { product: MarketProductPage }) {
                                   : L.inStock(stock)}
                         </div>
 
-                        <div className="mk-buy">
-                            <div className="mk-qty">
-                                <button type="button" aria-label={L.less} disabled={out || quantity <= 1} onClick={() => setQuantity(quantity - 1)}>
-                                    −
+                        {preview ? (
+                            <p className="mk-beta-note">{L.betaBuy}</p>
+                        ) : (
+                            <>
+                            <div className="mk-buy">
+                                <div className="mk-qty">
+                                    <button type="button" aria-label={L.less} disabled={out || quantity <= 1} onClick={() => setQuantity(quantity - 1)}>
+                                        −
+                                    </button>
+                                    <output aria-label={L.quantity}>{quantity}</output>
+                                    <button type="button" aria-label={L.more} disabled={out || quantity >= stock} onClick={() => setQuantity(quantity + 1)}>
+                                        +
+                                    </button>
+                                </div>
+                                <button type="button" className="mk-btn" disabled={out || busy} onClick={() => void toCart()}>
+                                    <ShoppingCart size={18} aria-hidden /> {L.toCart}
                                 </button>
-                                <output aria-label={L.quantity}>{quantity}</output>
-                                <button type="button" aria-label={L.more} disabled={out || quantity >= stock} onClick={() => setQuantity(quantity + 1)}>
-                                    +
+                                <button
+                                    type="button"
+                                    className="mk-fav"
+                                    aria-pressed={liked}
+                                    aria-label={liked ? L.favRemove : L.favAdd}
+                                    onClick={() => {
+                                        // Список мог не успеть прийти: сначала сверяем его с флагом товара
+                                        setToggled(true);
+                                        void toggleFavorite(product.id);
+                                    }}
+                                >
+                                    <Heart size={20} aria-hidden />
                                 </button>
                             </div>
-                            <button type="button" className="mk-btn" disabled={out || busy} onClick={() => void toCart()}>
-                                <ShoppingCart size={18} aria-hidden /> {L.toCart}
-                            </button>
-                            <button
-                                type="button"
-                                className="mk-fav"
-                                aria-pressed={liked}
-                                aria-label={liked ? L.favRemove : L.favAdd}
-                                onClick={() => {
-                                    // Список мог не успеть прийти: сначала сверяем его с флагом товара
-                                    setToggled(true);
-                                    void toggleFavorite(product.id);
-                                }}
-                            >
-                                <Heart size={20} aria-hidden />
-                            </button>
-                        </div>
-                        {inCart > 0 && (
-                            <Link href={routes.marketCart} className="mk-btn mk-btn--ghost">
-                                <Check size={18} aria-hidden /> {L.inCart(inCart)}
-                            </Link>
+                            {inCart > 0 && (
+                                <Link href={routes.marketCart} className="mk-btn mk-btn--ghost">
+                                    <Check size={18} aria-hidden /> {L.inCart(inCart)}
+                                </Link>
+                            )}
+                            </>
                         )}
 
                         <div className="mk-facts">

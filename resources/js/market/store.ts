@@ -86,13 +86,17 @@ export function loadCategories(): void {
  * избранное — вошедшему. Зовёт раскладка; повторный вызов для того же
  * пользователя ничего не делает.
  */
-export function startSession(userId: number | null): void {
+export function startSession(userId: number | null, readOnly = false): void {
     loadCategories();
 
-    if (sessionFor === userId) return;
-    sessionFor = userId;
+    // Бета (только просмотр): корзины и избранного нет — их адреса закрыты,
+    // спрашивать сервер незачем
+    const owner = readOnly ? null : userId;
 
-    if (userId === null) {
+    if (sessionFor === owner) return;
+    sessionFor = owner;
+
+    if (owner === null) {
         set({ cart: null, favorites: [] });
 
         return;

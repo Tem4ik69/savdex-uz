@@ -75,6 +75,10 @@ export const routes = {
     get marketSell() {
         return `${marketBase}/sell`;
     },
+    /** «Маркетплейс скоро откроется» — куда ведёт «Маркетплейс beta» на боевом */
+    get marketSoon() {
+        return `${marketBase}/soon`;
+    },
     marketSeller: (tab?: string) => (tab ? `${marketBase}/seller?tab=${tab}` : `${marketBase}/seller`),
     // Экраны сотрудников: склад (планшет) и пункт выдачи (телефон)
     marketWarehouse: (tab?: string) => (tab ? `${marketBase}/warehouse?tab=${tab}` : `${marketBase}/warehouse`),

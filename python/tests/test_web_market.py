@@ -91,10 +91,44 @@ def test_кабинет_продавца_знает_только_свои_вкл
     assert страница(д["body"])["props"]["tab"] == вкладка
 
 
-def test_на_боевом_демо_не_открывается(сайт):
-    д = открыть(сайт, "/market", env={"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"})
+БОЕВОЙ = {"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"}
 
-    assert д["status"] == 404
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/market",
+        "/market/catalog",
+        "/uz/market/catalog",
+        "/market/product/krem-dlya-ruk",
+        "/market/shop/magazin",
+        "/market/soon",
+        "/uz/market/soon",
+    ],
+)
+def test_на_боевом_бета_открывает_просмотр(сайт, path):
+    """Бета до запуска: главная, каталог, товар, продавец и «Скоро откроется»."""
+    д = открыть(сайт, path, env=БОЕВОЙ)
+
+    assert д["status"] == 200
+    assert страница(д["body"])["props"]["marketPreview"] is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/market/cart",
+        "/market/checkout",
+        "/market/orders",
+        "/market/orders/AB23CD45EF",
+        "/market/sell",
+        "/market/seller",
+        "/market/warehouse",
+        "/market/point",
+    ],
+)
+def test_на_боевом_бета_не_пускает_покупать_и_продавать(сайт, path):
+    assert открыть(сайт, path, env=БОЕВОЙ)["status"] == 404
 
 
 @pytest.mark.parametrize(
@@ -102,15 +136,54 @@ def test_на_боевом_демо_не_открывается(сайт):
     [
         "/market/api/catalog",
         "/market/api/categories",
-        "/market/api/me/seller",
-        "/uz/market/api/cart",
+        "/market/api/suggest?q=крем",
+        "/market/api/banners?place=slider",
     ],
 )
-def test_на_боевом_json_маркетплейса_закрыт(сайт, path):
-    боевой = {"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"}
-    д = открыть(сайт, path, headers={"Accept": "application/json"}, env=боевой)
+def test_на_боевом_json_бета_только_на_чтение(сайт, path):
+    д = открыть(сайт, path, headers={"Accept": "application/json"}, env=БОЕВОЙ)
+
+    assert д["status"] == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/market/api/me/seller"),
+        ("GET", "/uz/market/api/cart"),
+        ("GET", "/market/api/favorites"),
+        ("GET", "/market/api/orders"),
+        ("GET", "/market/api/pickup-points"),
+        ("POST", "/market/api/cart/add"),
+        ("POST", "/market/api/checkout"),
+        # Адрес из списка чтения, но не на чтение — в бете тоже 404
+        ("POST", "/market/api/catalog"),
+    ],
+)
+def test_на_боевом_json_маркетплейса_закрыт(сайт, method, path):
+    д = открыть(сайт, path, headers={"Accept": "application/json"}, env=БОЕВОЙ, method=method)
 
     assert д["status"] == 404
+
+
+@pytest.mark.parametrize(
+    ("окружение", "бета"),
+    [
+        ("production", True),
+        (" Production ", True),
+        ("staging", False),
+        ("local", False),
+        ("testing", False),
+        ("prod", False),
+        ("", False),
+    ],
+)
+def test_бета_только_на_боевом(monkeypatch, окружение, бета):
+    from savdex.web.shared import market_preview
+
+    monkeypatch.setenv("APP_ENV", окружение)
+
+    assert market_preview() is бета
 
 
 @pytest.mark.parametrize(
@@ -145,6 +218,9 @@ def test_пункт_в_шапке_есть_везде_кроме_боевого(
     # Полоса «Демо-версия» — там же, где маркетплейс открыт не на боевом
     assert страница(открыть(сайт, "/market")["body"])["props"]["marketDemo"] is True
     assert страница(боевой["body"])["props"]["marketDemo"] is False
+    # На боевом вместо пункта — «Маркетплейс beta» (бета, только просмотр)
+    assert страница(боевой["body"])["props"]["marketPreview"] is True
+    assert страница(открыть(сайт, "/about")["body"])["props"]["marketPreview"] is False
 
 
 def test_заказ_получает_номер_заглавными(сайт):
