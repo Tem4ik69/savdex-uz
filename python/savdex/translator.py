@@ -18,7 +18,8 @@ GEMINI_MODEL, адрес API — SAVDEX_GEMINI_URL (в тестах — загл
 
 Переводчики — за границей, а персональные данные остаются в Узбекистане:
 телефоны, почты, ники и ссылки заменяются метками «[[1]]» до отправки и
-возвращаются на место после. Потерялась метка — перевода нет.
+возвращаются на место после. Потерялась метка — текст переводится по
+частям, от контакта до контакта: сами контакты не уходят никогда.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import os
 import re
 import time
 from collections import Counter
+from collections.abc import Iterator
 
 import httpx
 
@@ -81,6 +83,10 @@ URL = "https://translate.googleapis.com/translate_a/single"
 
 #: Метка на месте контакта: обе службы оставляют её как есть
 _MARK = re.compile(r"\[\[\s*(\d+)\s*\]\]")
+_MARK_TEXT = r"\[\[\s*\d+\s*\]\]"
+
+#: Есть ли что переводить: хотя бы одна буква
+_LETTER = re.compile(r"[^\W\d_]")
 
 #: trim() у PHP
 _TRIM = " \t\n\r\0\x0b"
@@ -124,7 +130,7 @@ class Translator:
         safe, kept = hide_contacts(text)
 
         # Кроме контактов в тексте ничего нет — переводить нечего
-        if kept and re.search(r"[^\W\d_]", safe) is None:
+        if kept and _LETTER.search(safe) is None:
             return text.strip(_TRIM)
 
         parts = []
@@ -141,16 +147,59 @@ class Translator:
         return show_contacts("\n\n".join(parts), kept)
 
     def _request(self, text: str, to: str) -> str | None:
-        """Кусок текста: сначала Gemini (если ключ задан), иначе и при сбое — Google."""
+        """
+        Кусок текста: сначала Gemini (если ключ задан), иначе и при сбое —
+        Google. Ответили, но метки не сохранили — перевод по частям.
+        """
+        lost = False
+
+        for translated in self._answers(text, to):
+            if _same_marks(text, translated):
+                return translated
+
+            lost = True
+
+        return self._between_marks(text, to) if lost else None
+
+    def _answers(self, text: str, to: str) -> Iterator[str]:
+        """Ответы служб по порядку; следующую спрашивают, если прежний не подошёл."""
         if self.gemini_key and to in LANGUAGES:
             translated = self._gemini(text, to)
 
-            if translated is not None and _same_marks(text, translated):
-                return translated
+            if translated is not None:
+                yield translated
 
         translated = self._google(text, to)
 
-        return translated if translated is not None and _same_marks(text, translated) else None
+        if translated is not None:
+            yield translated
+
+    def _between_marks(self, text: str, to: str) -> str | None:
+        """
+        Перевод текста между метками; метки ставятся на место здесь, а не
+        службой. Так запись не остаётся без перевода и не ждёт его вечно.
+        """
+        result = []
+
+        for piece in re.split(rf"({_MARK_TEXT})", text):
+            if _MARK.fullmatch(piece) or _LETTER.search(piece) is None:
+                result.append(piece)
+
+                continue
+
+            # Запятая после контакта и пробелы по краям — не текст, остаются здесь
+            core = piece.lstrip(_TRIM + " ,;:.!?)—–-").rstrip()
+            before, _, after = piece.partition(core)
+            translated = next(self._answers(core, to), None)
+
+            if translated is None:
+                return None
+
+            # Меток в этой части нет: лишняя в ответе — выдумка службы
+            translated = _MARK.sub("", translated).strip() or core
+            result.append(before + translated + after)
+
+        return "".join(result)
 
     def _gemini(self, text: str, to: str) -> str | None:
         """Перевод нейросетью; любая неудача — None (тогда переводит Google)."""

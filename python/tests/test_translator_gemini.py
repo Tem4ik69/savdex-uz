@@ -6,7 +6,7 @@ Gemini, при сбое, лимите или подозрительном отв
 «gemini-<язык>:<текст>», Google — «google-<язык>:<текст>». Слово в
 тексте выбирает поведение Gemini: LIMIT — 429, BROKEN — 500, LONG —
 ответ в разы длиннее текста, CUT — оборванный ответ (MAX_TOKENS),
-DROP — без меток контактов, LOSE — без меток у обеих служб.
+DROP — без меток контактов, LOSE — без меток у обеих служб; DOWN — сбой Google.
 """
 
 from __future__ import annotations
@@ -77,6 +77,13 @@ class _Google(_Gemini):
         length = int(self.headers.get("Content-Length") or 0)
         text = parse_qs(self.rfile.read(length).decode()).get("q", [""])[0]
         ЗАПРОСЫ_GOOGLE.append(text)
+
+        if text == "DOWN":
+            self.send_response(500)
+            self.end_headers()
+
+            return
+
         answer = f"google-{query['tl'][0]}:{text}"
 
         if "LOSE" in text:
@@ -207,11 +214,25 @@ def test_контакты_наружу_не_уходят(окружение):
 
 
 def test_потерянная_метка(окружение):
-    """Gemini потерял метку — переводит Google; потеряли оба — перевода нет."""
+    """Gemini потерял метку — переводит Google; потеряли оба — перевод по частям."""
     текст = С_КОНТАКТАМИ.format(слово="DROP")
     assert translator.Translator().translate(текст, "en") == f"google-en:{текст}"
 
-    assert translator.Translator().translate(С_КОНТАКТАМИ.format(слово="LOSE"), "en") is None
+    текст = С_КОНТАКТАМИ.format(слово="LOSE")
+    перевод = translator.Translator().translate(текст, "en")
+
+    # Контакты и чужая «метка» — на своих местах, слова переведены, наружу — ничего
+    assert перевод is not None and перевод.startswith("gemini-en:Цемент LOSE [[7]]: +998 90")
+    assert translator.hide_contacts(перевод)[1] == translator.hide_contacts(текст)[1]
+    assert not [т for т in _ушло() if any(часть in т for часть in ЛИЧНОЕ)]
+
+
+def test_сбой_при_переводе_по_частям(окружение):
+    """Служба не ответила на часть текста — перевода нет, повторится позже."""
+    окружение.delenv("GEMINI_API_KEY")
+    текст = "Цемент LOSE +998 90 123-45-67 DOWN"
+
+    assert translator.Translator().translate(текст, "en") is None
 
 
 def test_один_контакт_не_отправляется(окружение):

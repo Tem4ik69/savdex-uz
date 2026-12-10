@@ -16,6 +16,7 @@ search_text и то, тронута ли строка (updated_at).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -51,7 +52,13 @@ class _Заглушка(BaseHTTPRequestHandler):
 
             return
 
-        body = json.dumps([[[f"{query['tl'][0]}:{text}", text]]]).encode()
+        answer = f"{query['tl'][0]}:{text}"
+
+        # Служба, которая не сохраняет метки на месте контактов
+        if "Без меток" in text:
+            answer = re.sub(r"\[\[\d+\]\]", "", answer)
+
+        body = json.dumps([[[answer, text]]]).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -259,6 +266,15 @@ def test_резюме_не_уходит_в_переводчик(переводч
     assert "resumes" not in translation_jobs.CATCHUP
 
 
+def _ждут_перевода() -> list[int]:
+    """Номера объявлений из запроса добора (CATCHUP)."""
+    from savdex.translation_jobs import CATCHUP
+
+    _, запрос, порция = CATCHUP["listings"]
+
+    return [номер for (номер,) in sql(запрос, [порция])]
+
+
 def test_контакты_объявления_не_уходят_в_переводчик(переводчик):
     lid = _объявление()
     sql("delete from content_translations")
@@ -275,6 +291,29 @@ def test_контакты_объявления_не_уходят_в_перево
     assert any(т.startswith("Звоните [[") for т in ПОЛУЧЕНО)
     assert not [т for т in ПОЛУЧЕНО if "123-45-67" in т or "cement" in т]
     assert json.loads(описания) == переводы(описание)
+
+
+def test_потерянные_метки_не_держат_очередь(переводчик):
+    """Переводчик всегда теряет метки: после одного прохода запись переведена и не ждёт."""
+    lid = _объявление()
+    sql("delete from content_translations")
+    описание = "Без меток: +998 90 123-45-67, почта sales@cement.uz и всё"
+    sql(
+        "update listings set title = 'Без меток 90 123 45 67', description = %s, "
+        "title_i18n = null, description_i18n = null, status = 'active' where id = %s",
+        [описание, lid],
+    )
+    ждут = _ждут_перевода()
+    assert lid in ждут
+    ПОЛУЧЕНО.clear()
+    _python(переводчик, "--once")
+    [(описания,)] = sql("select description_i18n::text from listings where id = %s", [lid])
+
+    assert lid not in _ждут_перевода()
+    assert not [т for т in ПОЛУЧЕНО if "123" in т or "cement" in т]
+    assert json.loads(описания)["en"] == (
+        "en:Без меток: +998 90 123-45-67, en:почта sales@cement.uz en:и всё"
+    )
 
 
 # ── Закупки и новости ───────────────────────────────────────────────
