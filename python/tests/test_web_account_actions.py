@@ -524,6 +524,7 @@ def _другое_устройство(шаг: Callable[[], None]) -> Callable[[
 
     def run() -> None:
         шаг()
+        sql("delete from sessions where id = 'phone-session'")
         sql(
             "insert into sessions (id, user_id, ip_address, user_agent, payload, last_activity) "
             "select 'phone-session', id, '198.51.100.7', 'phone', '', 0 from users "
@@ -541,6 +542,22 @@ def test_сброс_пароля_выходит_на_других_устройс
     assert куда(сайт, итог) == (302, "/login")
     # Пароль сбросили — значит, его могли украсть: прежние входы закрыты
     assert sql("select id from sessions where id = 'phone-session'") == []
+
+
+def test_без_выданного_пароля_смена_только_через_кабинет(сайт):
+    """Пароль не выдавали — эта страница его не меняет: в кабинете нужен текущий."""
+    uid = пользователь(must_change_password=False)
+    итог = форма(
+        сайт,
+        "/password/change",
+        _другое_устройство(lambda: пользователь(must_change_password=False, password=_хеш(ПАРОЛЬ))),
+        uid=uid,
+        body={"password": НОВЫЙ, "password_confirmation": НОВЫЙ},
+    )
+
+    assert куда(сайт, итог) == (302, "/cabinet")
+    assert итог["база"]["users"] == [(*БЫЛ, False, True)]
+    assert sql("select id from sessions where id = 'phone-session'") == [("phone-session",)]
 
 
 def test_смена_пароля_выходит_на_других_устройствах(сайт):

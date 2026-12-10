@@ -114,6 +114,12 @@ def force_password(request: HttpRequest) -> HttpResponse:
     """ForcePasswordController::update (auth, throttle:10,60,password-forced)."""
     ctx = action(request, throttle=10, throttle_minutes=60, throttle_prefix="password-forced")
     assert ctx.user is not None
+
+    # Без текущего пароля — только вместо выданного (как и сама страница):
+    # остальным — «Сменить пароль» в кабинете
+    if not ctx.user["must_change_password"]:
+        return _to(ctx, "/cabinet")
+
     data = input_of(request)
 
     if errors := _new_password_errors(ctx, data):

@@ -30,7 +30,7 @@ import re
 from typing import Any, ClassVar
 
 from django import forms
-from django.db import connection
+from django.db import connection, transaction
 from django.utils import timezone
 
 from savdex import access
@@ -240,6 +240,7 @@ class UserForm(forms.ModelForm):  # type: ignore[type-arg]
         return values
 
 
+@transaction.atomic
 def write(user: User, values: dict[str, Any], *, password: str | None = None) -> None:
     """
     Новый — insert (с паролем), прежний — update только присланных полей;
@@ -247,21 +248,24 @@ def write(user: User, values: dict[str, Any], *, password: str | None = None) ->
     """
     stamp = timezone.now().replace(microsecond=0)
     naive = stamp.replace(tzinfo=None)
+    was = {} if user.pk is None else _stored(int(user.pk))
     # Блокировка — любым путём (кнопка, форма): все входы закрываются, чтобы
     # после разблокировки старые сессии (и украденные тоже) не ожили. Был ли
     # он заблокирован — по базе: форма «Пользователи» ставит новый статус
     # объекту ещё при проверке ввода, и по объекту блокировка не видна (Ж3)
     blocking = (
-        user.pk is not None
-        and values.get("status") == "blocked"
-        and _stored(int(user.pk)).get("status") != "blocked"
+        user.pk is not None and values.get("status") == "blocked" and was.get("status") != "blocked"
     )
+    # Доступ в админку, роль или личные права стали другими — тоже все
+    # входы: новые права получает только тот, кто войдёт заново
+    rights = _rights({**was, **values})
+    granting = user.pk is not None and rights is not None and rights != _rights(was)
 
     # Подтверждён был прежний номер, а не новый
     if (
         user.pk is not None
         and "phone" in values
-        and _number(values["phone"]) != _number(_stored(int(user.pk)).get("phone"))
+        and _number(values["phone"]) != _number(was.get("phone"))
     ):
         values = {**values, "phone_verified_at": None}
 
@@ -301,17 +305,41 @@ def write(user: User, values: dict[str, Any], *, password: str | None = None) ->
 
     user.updated_at = stamp
 
-    if blocking:
+    if blocking or granting:
         end_everywhere(int(user.pk))
+
+
+#: Что write сверяет с базой
+_STORED = ("status", "phone", "is_admin", "admin_role", "admin_permissions")
 
 
 def _stored(user_id: int) -> dict[str, Any]:
     """Учётка в базе — до записи."""
     with connection.cursor() as cursor:
-        cursor.execute("select status, phone from users where id = %s", [user_id])
+        cursor.execute(
+            f"select {', '.join(_STORED)} from users where id = %s for update", [user_id]
+        )
         row = cursor.fetchone()
 
-    return {} if row is None else dict(zip(("status", "phone"), row, strict=True))
+    if row is None:
+        return {}
+
+    stored = dict(zip(_STORED, row, strict=True))
+    raw = stored["admin_permissions"]
+    stored["admin_permissions"] = json.loads(raw) if isinstance(raw, str | bytes) else raw
+
+    return stored
+
+
+def _rights(row: dict[str, Any]) -> tuple[Any, ...] | None:
+    """Что открыто в админке: роль и личные права; None — доступа нет."""
+    if not row.get("is_admin"):
+        return None
+
+    raw = row.get("admin_permissions")
+    own = raw if isinstance(raw, dict) else {}
+
+    return (row.get("admin_role"), *(sorted(own.get(k) or []) for k in ("grant", "revoke")))
 
 
 def _number(raw: object) -> str:
@@ -319,23 +347,26 @@ def _number(raw: object) -> str:
     return re.sub(r"[^\d+]", "", str(raw or ""))
 
 
+@transaction.atomic
 def end_everywhere(user_id: int) -> None:
     """
-    Выйти на всех устройствах: сессии сайта закрываются, токен «Запомнить
-    меня» — новый (по старой куке новый вход не откроется). Вход в админку
+    Выйти на всех устройствах: токен «Запомнить меня» — новый (по старой
+    куке новый вход не откроется), сессии сайта закрываются — в этом
+    порядке: иначе старая кука успела бы открыть новую сессию. Вход в админку
     привязан к паролю (bridge.stamp) — после «Выдать пароль» он закрыт и так,
     а заблокированного не пускает проверка статуса на каждом запросе.
     """
     from savdex.web.session import end_user_sessions, random_string
-
-    end_user_sessions(user_id)
 
     with allowed_writes("users"), connection.cursor() as cursor:
         cursor.execute(
             "update users set remember_token = %s where id = %s", [random_string(60), user_id]
         )
 
+    end_user_sessions(user_id)
 
+
+@transaction.atomic
 def set_password(user: User) -> str:
     """
     «Выдать пароль»: новый, 12 знаков без символов, смена при входе

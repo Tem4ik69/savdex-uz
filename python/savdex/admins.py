@@ -167,15 +167,18 @@ def grant(
 
     Что пишется — ровно то, что пишет `$user->forceFill([...])->save()`
     в PHP-команде. У существующего пользователя подтверждение почты
-    сохраняется, если оно было; пароль заменяется всегда.
+    сохраняется, если оно было; пароль заменяется всегда, а прежние входы
+    закрываются: права — только вошедшему с выданным паролем.
     """
+    from savdex.web.session import random_string
+
     hashed = hash_password(password, rounds)
     now = _now()
 
     with (
         transaction.atomic(using=connection.alias),
         connection.cursor() as cursor,
-        allowed_writes("users"),
+        allowed_writes("users", "sessions"),
     ):
         # Действующий аккаунт — раньше удалённого, как в PHP: почта
         # удалённого свободна, и на один адрес их может быть два
@@ -200,9 +203,11 @@ def grant(
             cursor.execute(
                 "update users set is_admin = %s, admin_role = %s, status = 'active', "
                 "password = %s, must_change_password = %s, "
-                "email_verified_at = coalesce(email_verified_at, %s), updated_at = %s "
-                "where id = %s",
-                [True, role, hashed, True, now, now, row[0]],
+                "email_verified_at = coalesce(email_verified_at, %s), updated_at = %s, "
+                "remember_token = %s where id = %s",
+                [True, role, hashed, True, now, now, random_string(60), row[0]],
             )
+            # Тем же соединением: база команды — не всегда основная (--database)
+            cursor.execute("delete from sessions where user_id = %s", [row[0]])
 
     return Granted(created=row is None, email=email, password=password, role=role)
