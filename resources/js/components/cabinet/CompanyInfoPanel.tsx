@@ -33,6 +33,8 @@ interface Payload {
     locked_until: string | null;
     /** Реквизиты со сроком смены; у физлица и фрилансера — пусто */
     locked_fields: string[];
+    /** Компания проверена: смена названия или реквизитов снимет отметку */
+    verified: boolean;
     changed_at: string | null;
     cooldown_months: number;
     /** Дней до конца срока; null — менять можно сейчас */
@@ -47,6 +49,9 @@ interface Payload {
 }
 
 type Errors = Partial<Record<keyof CompanyInfo | 'message', string>>;
+
+/** Сведения, по которым модератор проверял компанию (VERIFIED_FIELDS на сервере) */
+const VERIFIED_FIELDS = ['name', 'legal_name', 'tin'] as const;
 
 const ENDPOINT = `${routes.cabinetSettings}/company-info`;
 
@@ -132,9 +137,19 @@ export function CompanyInfoPanel() {
         (f) => isLockedField(f) && isFilled(original[f]) && JSON.stringify(original[f]) !== JSON.stringify(data[f]),
     );
 
+    const losesVerification =
+        payload.verified &&
+        VERIFIED_FIELDS.some((f) => isFilled(original[f]) && (original[f] ?? '').trim() !== (data[f] ?? '').trim());
+
     async function save() {
-        // Смена заполненного запускает полгода ожидания — спросить заранее
-        if (changesFilled && !window.confirm(t('cabinet.settings.company_confirm'))) return;
+        // Смена заполненного запускает полгода ожидания, а у проверенной
+        // компании ещё и снимает отметку — спросить заранее, одним окном
+        const warnings = [
+            losesVerification && t('cabinet.settings.company_verified_confirm'),
+            changesFilled && t('cabinet.settings.company_confirm'),
+        ].filter(Boolean);
+
+        if (warnings.length > 0 && !window.confirm(warnings.join('\n\n'))) return;
 
         setSaving(true);
         setErrors({});

@@ -272,6 +272,102 @@ def test_сохранение(сайт, body, настройка, статус, 
 
 
 @pytest.mark.parametrize(
+    ("было", "body", "уровень", "снята"),
+    [
+        # Сменилось проверенное сведение — проверка снята, какой бы ни был уровень
+        ({}, {**ТЕКУЩЕЕ, "name": "Цемент Плюс"}, 2, True),
+        ({}, {**ТЕКУЩЕЕ, "tin": "302345678"}, 3, True),
+        ({}, {**ТЕКУЩЕЕ, "tin": ""}, 1, True),
+        ({"legal_name": "ООО «А»"}, {**ТЕКУЩЕЕ, "legal_name": "ООО «Б»"}, 2, True),
+        # Заполнили пустое, сохранили прежнее или сменили другое поле — остаётся
+        ({}, {**ТЕКУЩЕЕ, "legal_name": "ООО «Цемент Трейд»"}, 2, False),
+        ({}, {**ТЕКУЩЕЕ, "name": "  Цемент Трейд "}, 2, False),
+        ({"address": "Ташкент"}, {**ТЕКУЩЕЕ, "address": "Самарканд"}, 2, False),
+        # Непроверенной компании снимать нечего
+        ({}, {**ТЕКУЩЕЕ, "name": "Цемент Плюс"}, 0, False),
+    ],
+)
+def test_смена_проверенных_сведений(сайт, было, body, уровень, снята):
+    cid = _компания()
+
+    def подготовка() -> None:
+        сброс()()
+        sql("delete from company_documents where company_id = %s", [cid])
+        sql("delete from user_notifications")
+        sql("delete from admin_actions")
+        sql(
+            "update companies set verification_level = %s, verified_at = now() where id = %s",
+            [уровень, cid],
+        )
+
+        for поле, значение in было.items():
+            sql(f"update companies set {поле} = %s where id = %s", [значение, cid])
+
+        for вид, решение in (
+            ("registration", "approved"),
+            ("license", "rejected"),
+            ("price_list", "approved"),
+        ):
+            sql(
+                "insert into company_documents (company_id, type, title, file_path, "
+                "moderation_status, moderated_at, created_at, updated_at) "
+                "values (%s, %s, 'Файл', 'нет.pdf', %s, now(), now(), now())",
+                [cid, вид, решение],
+            )
+
+    try:
+        итог = отправить(
+            сайт,
+            "/cabinet/settings/company-info",
+            подготовка,
+            снимок,
+            uid=учётка(ПОЧТА, company_id=cid),
+            method="PATCH",
+            body=body,
+            headers=JSON,
+        )
+        [(стало, дата)] = sql(
+            "select verification_level, verified_at is not null from companies where id = %s", [cid]
+        )
+        документы = dict(
+            sql(
+                "select type, moderation_status from company_documents where company_id = %s", [cid]
+            )
+        )
+        уведомления = sql("select type, tone from user_notifications")
+        журнал = sql("select action, section, note, changes::text from admin_actions")
+    finally:
+        sql("delete from company_documents where company_id = %s", [cid])
+        sql("update companies set verification_level = 0, verified_at = null where id = %s", [cid])
+
+    данные = ответ(итог)
+    assert итог["ответ"]["status"] == 200, данные
+    assert данные["verified"] is (уровень > 0 and not снята)
+
+    if снята:
+        assert (стало, дата) == (0, False)
+        assert "проверит компанию заново" in данные["message"]
+        # Принятый документ — снова в очередь; отказ и материалы — как были
+        assert документы == {
+            "registration": "pending",
+            "license": "rejected",
+            "price_list": "approved",
+        }
+        assert уведомления == [("moderation", "warning")]
+        [(действие, раздел, пометка, изменения)] = журнал
+        assert (действие, раздел) == ("updated", "companies")
+        assert "проверка снята" in пометка
+        assert json.loads(изменения)["before"]["verification_level"] == уровень
+        # Сам номер в журнал не попадает
+        assert "301234567" not in изменения
+    else:
+        assert стало == уровень
+        assert данные["message"] == "Данные компании сохранены"
+        assert документы["registration"] == "approved"
+        assert уведомления == [] and журнал == []
+
+
+@pytest.mark.parametrize(
     ("body", "настройка", "статус", "приписка"),
     [
         ({}, {}, 422, None),

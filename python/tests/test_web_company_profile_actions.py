@@ -262,6 +262,45 @@ def test_заполненное_кроме_реквизитов_меняется
     assert sql("select website from companies where slug = 'mine'") == [("https://cement.uz",)]
 
 
+def test_проверенный_фрилансер_меняет_имя(сайт):
+    """У фрилансера имя меняется прямо в профиле — проверка снимается и здесь."""
+
+    def подготовка() -> None:
+        сброс()()
+        sql(
+            "update companies set legal_form = 'freelancer', verification_level = 2, "
+            "verified_at = now() where slug = 'mine'"
+        )
+
+    def сохранить(имя: str) -> tuple[dict[str, Any], int]:
+        итог = отправить(
+            сайт,
+            "/cabinet/company",
+            подготовка,
+            снимок,
+            uid=учётка("owner@savdex.uz"),
+            body={"name": имя, "phone": "+998 90 123-45-67"},
+            method="PATCH",
+            headers=inertia(),
+        )
+        [(уровень,)] = sql("select verification_level from companies where slug = 'mine'")
+
+        return json.loads(итог["сессия"]["payload"]), int(уровень)
+
+    try:
+        сессия, уровень = сохранить("Цемент Трейд")
+        assert уровень == 2 and сессия["success"] == "Данные компании сохранены"
+
+        сессия, уровень = сохранить("Иван Петров")
+        assert уровень == 0 and "проверит компанию заново" in сессия["warning"]
+        assert "success" not in сессия
+    finally:
+        sql(
+            "update companies set legal_form = 'legal', phone = null, verification_level = 0, "
+            "verified_at = null where slug = 'mine'"
+        )
+
+
 @pytest.mark.parametrize("форма", ["individual", "freelancer"])
 def test_физлицо_и_фрилансер_без_ограничений(сайт, форма):
     # Физлицо и фрилансер меняют Ф.И.О. и ПИНФЛ прямо здесь; реквизитов
