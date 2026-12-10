@@ -1,16 +1,13 @@
 """
-Админка на Django: «кто открыл раздел», вход по пропуску и выход.
+Админка на Django: «кто открыл раздел» и выход.
 
 Сами разделы и сайт админки — в savdex/adminsite.py. Здесь — то, без
-чего не обойдётся ни один раздел: кто этот человек. С шага 67 вход —
-своя страница (savdex/adminlogin.py) или уже открытая сессия сайта;
-пропуск из Laravel (savdex/bridge.py) ещё принимается — им ведут
-пункты меню оставшейся админки Filament.
+чего не обойдётся ни один раздел: кто этот человек. Вход — своя
+страница (savdex/adminlogin.py) или уже открытая сессия сайта.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -25,11 +22,8 @@ from django.http import (
 )
 from django.utils.html import format_html
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
 
 from savdex import bridge
-
-log = logging.getLogger(__name__)
 
 #: Страница входа (savdex/adminlogin.py)
 LOGIN = "/py/admin/login/"
@@ -136,52 +130,13 @@ def _refused(connection: Any, user_id: int) -> HttpResponseBase:  # noqa: ANN401
     )
 
 
-def _forbidden(reason: str) -> HttpResponseForbidden:
-    log.warning("Вход в админку на Python отклонён: %s", reason)
-
-    return HttpResponseForbidden(
-        format_html(
-            '<!doctype html><meta charset="utf-8"><title>Нет доступа</title>'
-            '<p>Не удалось войти. <a href="{}">Вернуться в админку</a></p>',
-            LOGIN,
-        )
-    )
-
-
 @csrf_exempt
-@require_POST
 def login(request: HttpRequest) -> HttpResponseBase:
     """
-    Принять пропуск из Laravel.
-
-    Без проверки CSRF-токена Django: её роль здесь играет подпись
-    пропуска — подделать запрос без ключа нельзя.
+    /py/login — бывший вход по пропуску из Laravel. Пропуска больше никто
+    не выдаёт и сайт их не принимает: адрес ведёт на обычный вход в админку.
     """
-    if not bridge.enabled():
-        return _forbidden("нет APP_KEY")
-
-    try:
-        passed = bridge.verify(str(request.POST.get("token", "")))
-    except bridge.BridgeError as error:
-        return _forbidden(str(error))
-
-    passed_admin = bridge.load_admin(connections["default"], passed.uid)
-
-    if passed_admin is None:
-        return _forbidden(f"пользователю {passed.uid} в админку нельзя")
-
-    response = HttpResponseRedirect(passed.next)
-    response.set_cookie(
-        bridge.COOKIE,
-        bridge.session_cookie(passed.uid, passed_admin.stamp),
-        max_age=bridge.SESSION_TTL,
-        path=bridge.COOKIE_PATH,
-        secure=request.is_secure(),
-        httponly=True,
-        samesite="Lax",
-    )
-
-    return response
+    return HttpResponseRedirect(LOGIN)
 
 
 def logout(request: HttpRequest) -> HttpResponseBase:

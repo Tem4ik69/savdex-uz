@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from savdex.masking import masked
+
 log = logging.getLogger("savdex.messaging")
 
 #: TelegramGateway::TIMEOUT и WhatsAppGateway::TIMEOUT
@@ -66,14 +68,14 @@ def telegram(chat_id: str, text: str) -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("telegram.send_error: %s", e)
+        log.warning("telegram.send_error: %s", masked(e))
 
         return False
 
     if response.is_success:
         return True
 
-    log.warning("telegram.send_failed: %s %s", response.status_code, response.text[:500])
+    log.warning("telegram.send_failed: %s %s", response.status_code, masked(response.text)[:500])
 
     return False
 
@@ -136,7 +138,7 @@ def telegram_send(chat_id: str, text: str, buttons: list[list[Button]] | None = 
     try:
         response = httpx.post(_api("sendMessage"), json=payload, timeout=TIMEOUT)
     except httpx.HTTPError as e:
-        log.warning("telegram.send_error: %s", e)
+        log.warning("telegram.send_error: %s", masked(e))
 
         return Sent(False)
 
@@ -154,7 +156,7 @@ def telegram_send(chat_id: str, text: str, buttons: list[list[Button]] | None = 
     if response.status_code == 403:
         return Sent(False, blocked=True)
 
-    log.warning("telegram.send_failed: %s %s", response.status_code, response.text[:500])
+    log.warning("telegram.send_failed: %s %s", response.status_code, masked(response.text)[:500])
 
     return Sent(False, retry_after=int(retry) if isinstance(retry, int) else 0)
 
@@ -295,13 +297,13 @@ def whatsapp(phone: str, value: str, locale: str = "ru") -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("whatsapp.send_error: %s", e)
+        log.warning("whatsapp.send_error: %s", masked(e))
 
         return False
 
     if response.is_success:
         return True
 
-    log.warning("whatsapp.send_failed: %s %s", response.status_code, response.text[:500])
+    log.warning("whatsapp.send_failed: %s %s", response.status_code, masked(response.text)[:500])
 
     return False

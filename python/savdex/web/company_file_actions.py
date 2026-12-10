@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.files.uploadedfile import UploadedFile
-from django.db import connection
+from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
 
 from savdex.guards import allowed_writes
@@ -42,6 +42,11 @@ MATERIAL_TYPES = ("presentation", "price_list", "catalog", "other")
 ALLOWED_MIMES = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "zip")
 MAX_SIZE_KB = 20480
 
+#: Файлов у одной компании — документы и материалы вместе: сколько и какого
+#: общего объёма. С запасом: у обычной компании их до пары десятков
+MAX_FILES = 200
+MAX_TOTAL_GB = 1
+
 CASTS = {"is_public": "bool", "file_size": "int"}
 
 
@@ -58,6 +63,17 @@ def _owned(ctx: Context, document_id: int) -> dict[str, Any] | None:
     )
 
     return rows[0] if rows else None
+
+
+def _over_limit(company_id: int, size: int) -> bool:
+    """С новым файлом у компании больше MAX_FILES файлов или MAX_TOTAL_GB."""
+    [row] = _rows(
+        "select count(*) as n, coalesce(sum(file_size), 0) as bytes from company_documents "
+        "where company_id = %s",
+        [company_id],
+    )
+
+    return bool(row["n"] >= MAX_FILES or row["bytes"] + size > MAX_TOTAL_GB * 1024**3)
 
 
 def _date_attribute(value: Any) -> str | None:  # noqa: ANN401
@@ -112,6 +128,12 @@ def store(request: HttpRequest) -> HttpResponse:
     valid = validated(data, rules)
     upload = data["file"]
     assert isinstance(upload, UploadedFile)
+
+    too_many = {"file": [ctx.t("messages.file.too_many", count=MAX_FILES, size=MAX_TOTAL_GB)]}
+
+    if _over_limit(company["id"], upload.size or 0):
+        return invalid(ctx, too_many)
+
     content = upload.read()
     extension = filetype.guess_extension(content)
     path = f"companies/{company['id']}/documents/{_random(40)}" + (
@@ -146,13 +168,28 @@ def store(request: HttpRequest) -> HttpResponse:
     }
     columns = list(row)
 
-    with allowed_writes("company_documents"), connection.cursor() as cursor:
-        cursor.execute(
-            f"insert into company_documents ({', '.join(columns)}) "
-            f"values ({', '.join(['%s'] * len(columns))}) returning id",
-            list(row.values()),
-        )
-        row["id"] = cursor.fetchone()[0]
+    with (
+        transaction.atomic(),
+        allowed_writes("company_documents"),
+        connection.cursor() as cursor,
+    ):
+        # Загрузки одной компании — по очереди: предел считается заново под
+        # замком, вместе с файлами, записанными за время этой загрузки
+        cursor.execute("select id from companies where id = %s for update", [company["id"]])
+        fits = not _over_limit(company["id"], upload.size or 0)
+
+        if fits:
+            cursor.execute(
+                f"insert into company_documents ({', '.join(columns)}) "
+                f"values ({', '.join(['%s'] * len(columns))}) returning id",
+                list(row.values()),
+            )
+            row["id"] = cursor.fetchone()[0]
+
+    if not fits:
+        target.unlink(missing_ok=True)
+
+        return invalid(ctx, too_many)
 
     eloquent.journal(ctx, "created", "documents", "CompanyDocument", row, {"after": dict(row)})
 

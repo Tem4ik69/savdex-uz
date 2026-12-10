@@ -30,7 +30,7 @@ class _Telnyx(BaseHTTPRequestHandler):
 
         if self.path == "/verifications/sms":
             ok = not str(body.get("phone_number", "")).endswith("000")
-            self._json(200 if ok else 422, {"data": {"id": "v1"}} if ok else {"errors": []})
+            self._json(200 if ok else 422, {"data": {"id": "v1"}} if ok else _отказ(body))
         else:
             accepted = body.get("code") == "12345"
             self._json(200, {"data": {"response_code": "accepted" if accepted else "rejected"}})
@@ -202,3 +202,42 @@ def test_верный_код_обнуляет_счёт(окружение, monke
     assert sms.check_code(номер, "12345") is True
     assert sms.check_code(номер, "99999") is False
     assert sms.locked_minutes(номер) == 0
+
+
+def _отказ(body: dict[str, Any]) -> dict[str, Any]:
+    """Ответ поставщика об ошибке повторяет номер."""
+    return {"errors": [{"code": "10015", "detail": f"Cannot send to {body['phone_number']}"}]}
+
+
+def test_номер_в_журнал_не_попадает(окружение, caplog):
+    assert sms.send_code("+998901234000") is False
+
+    [запись] = [r.getMessage() for r in caplog.records if r.name == "savdex.sms"]
+    assert "422" in запись and "10015" in запись and "***00" in запись
+    assert "901234" not in запись
+
+
+def test_телефон_и_почта_со_звёздочками():
+    from savdex.masking import masked
+
+    assert masked("на +998 (90) 123-45-67 и aziz.k@mebel.uz") == "на ***67 и a***@mebel.uz"
+    assert masked("/by_phone_number/%2B998901234567/actions") == "/by_phone_number/***67/actions"
+    # Коды ошибок и короткие числа — как есть
+    assert masked("422 code 10015") == "422 code 10015"
+
+
+def test_адрес_получателя_в_журнал_не_попадает(monkeypatch, caplog):
+    """Почтовик отказал: в журнале — код и домен, без адреса клиента."""
+    import smtplib
+
+    from savdex.web import mail
+
+    def отказ(*_: Any, **__: Any) -> None:
+        raise smtplib.SMTPRecipientsRefused({"aziz@mebel.uz": (550, b"no aziz@mebel.uz")})
+
+    monkeypatch.setattr(mail, "get_connection", отказ)
+    monkeypatch.setenv("MAIL_MAILER", "smtp")
+
+    assert mail.send("aziz@mebel.uz", "Тема", "<p>x</p>", "x") is False
+    assert "aziz" not in caplog.text
+    assert "550" in caplog.text and "@mebel.uz" in caplog.text

@@ -25,9 +25,9 @@ from savdex.web.directory import _named
 from savdex.web.home import LIVE_COMPANY, _utc, banner, visible_in
 from savdex.web.it_tasks import _date
 from savdex.web.phpquery import php_int
-from savdex.web.request import context
 from savdex.web.seo import Seo, _limit
 from savdex.web.shared import _TASHKENT, Context
+from savdex.web.throttle import throttled
 from savdex.web.view_counter import should_count
 from savdex.web.visibility import author_visible
 
@@ -290,13 +290,13 @@ def _admin(ctx: Context) -> access.Admin | None:
 
 
 def show(request: HttpRequest, slug: str) -> HttpResponse:
+    """/tenders/<адрес>: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, lambda ctx: _show(ctx, slug), "tenders")
+
+
+def _show(ctx: Context, slug: str) -> HttpResponse:
     """TenderController::show — страница закупки; каждый показ +1 к просмотрам."""
     from savdex.web.views import not_found
-
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
 
     now = datetime.now(UTC).replace(microsecond=0)
     naive = now.replace(tzinfo=None)

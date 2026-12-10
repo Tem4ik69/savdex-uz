@@ -59,6 +59,8 @@ else:
     import base64
     data = base64.b64decode(body[7:]) if body.startswith("base64:") else body.encode()
     r = client.generic(method, path, data, content_type, **extra)
+# getvalue — и у потокового ответа (скачивание файла)
+content = r.getvalue()
 print(json.dumps({
     "status": r.status_code,
     "headers": {k.lower(): v for k, v in r.items()},
@@ -67,8 +69,8 @@ print(json.dumps({
         for k, m in r.cookies.items()
     },
     # Двоичный ответ (скачивание файла) сверяется по отпечатку
-    "body": r.content.decode(errors="replace"),
-    "sha256": __import__("hashlib").sha256(r.content).hexdigest(),
+    "body": content.decode(errors="replace"),
+    "sha256": __import__("hashlib").sha256(content).hexdigest(),
 }))
 """
 

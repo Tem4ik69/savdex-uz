@@ -241,9 +241,11 @@ def _files(ctx: Context, company_id: int) -> list[dict[str, Any]]:
     ):
         material = d["type"] in MATERIAL_TYPES
 
-        # isVisibleOnCard: материалы — сразу, документы — после одобрения;
-        # запись без файла на диске не показывается
-        if not (material or d["moderation_status"] == "approved"):
+        # isVisibleOnCard: материалы — сразу, если модератор не отклонил,
+        # документы — после одобрения; запись без файла на диске не показывается
+        if d["moderation_status"] != "approved" and not (
+            material and d["moderation_status"] != "rejected"
+        ):
             continue
 
         if not (private / str(d["file_path"] or "")).exists():

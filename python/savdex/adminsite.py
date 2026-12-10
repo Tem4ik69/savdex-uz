@@ -6,7 +6,7 @@
 сессии. Здесь таблицы заводит только Laravel, и у каждой из этих вещей
 уже есть хозяин на стороне Laravel:
 
-- пользователь — тот, кто пришёл по пропуску (savdex/bridge.py), его
+- пользователь — тот, кто вошёл (savdex/bridge.py), его
   права — копия AdminAccess (savdex/access.py);
 - журнал — admin_actions, общий с Laravel (savdex/audit.py);
 - пароль, выход из системы, история — в админке Laravel.
