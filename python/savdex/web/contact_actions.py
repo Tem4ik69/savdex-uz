@@ -24,6 +24,7 @@ from savdex.web.forms import action, back, flash, input_of, invalid
 from savdex.web.shared import Context
 from savdex.web.validation import validate
 from savdex.web.views import not_found
+from savdex.web.visibility import ACTIVE
 
 
 def _now() -> str:
@@ -191,7 +192,8 @@ def export(request: HttpRequest) -> HttpResponse:
         return not_found(ctx)
 
     rows = _rows(
-        "select u.*, c.name as c_name, l.title as l_title from contact_unlocks u "
+        "select u.*, c.name as c_name, c.status as c_status, l.title as l_title "
+        "from contact_unlocks u "
         "left join companies c on c.id = u.target_company_id and c.deleted_at is null "
         "left join listings l on l.id = u.listing_id and l.deleted_at is null "
         "where u.company_id = %s order by u.created_at desc, u.id desc",
@@ -200,9 +202,11 @@ def export(request: HttpRequest) -> HttpResponse:
     contacts: dict[int, list[dict[str, Any]]] = {}
 
     for c in _rows(
+        # Только публичные контакты видимых компаний — как «Мои контакты»;
+        # удалённая компания приходит без строки companies, то есть без статуса
         "select company_id, type, value from company_contacts where company_id = any(%s) "
-        "order by is_primary desc, sort_order, id",
-        [[r["target_company_id"] for r in rows]],
+        "and is_public order by is_primary desc, sort_order, id",
+        [[r["target_company_id"] for r in rows if r["c_status"] == ACTIVE]],
     ):
         contacts.setdefault(c["company_id"], []).append(c)
 
@@ -223,7 +227,7 @@ def export(request: HttpRequest) -> HttpResponse:
     ]
 
     for r in rows:
-        own = contacts.get(r["target_company_id"], []) if r["c_name"] is not None else []
+        own = contacts.get(r["target_company_id"], [])
         lines.append(
             _fputcsv(
                 [

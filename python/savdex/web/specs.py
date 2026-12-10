@@ -17,6 +17,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from savdex.contact_mask import mask_spec
 from savdex.web import ui
 
 PREFIX = "spec_"
@@ -85,6 +86,10 @@ CHILD_SETS: dict[str, list[str]] = {
     "zerno-muka": ["weight", "packaging", "grade", "shelf_life", "storage", "origin"],
     "poddony-tara": ["material", "dimensions", "load", "weight", "origin"],
 }  # fmt: skip
+
+#: Детали со свободным вводом: свой вариант и текст — их видят все, поэтому
+#: контакты в них прячутся (clean)
+FREE_KEYS = tuple(PREFIX + f for f, spec in FIELDS.items() if spec["type"] in ("text", "select"))
 
 DEFAULT_SET = ["weight", "dimensions", "color", "material", "brand", "origin"]
 
@@ -273,13 +278,18 @@ def clean(key: str, value: Any) -> str | None:  # noqa: ANN401
     if kind == "number":
         return text if re.fullmatch(r"\d{1,6}", text, re.ASCII) else None
 
-    return strip_tags(text)
+    # Сначала теги, потом маска: контакты ищутся в тексте, который увидят
+    return mask_spec(strip_tags(text))
 
 
 def _clean_measure(value: str, units: list[str]) -> str | None:
-    found = re.fullmatch(r"(\d{1,9}(?:[.,]\d{1,3})?) ([a-z]+)", value, re.ASCII)
+    found = re.fullmatch(r"(\d{1,8}(?:[.,]\d{1,3})?) ([a-z]+)", value, re.ASCII)
 
     if found is None or found.group(2) not in units:
+        return None
+
+    # Девять и больше цифр — не вес и не длина
+    if len(re.findall(r"\d", found.group(1))) >= 9:
         return None
 
     return found.group(1).replace(",", ".") + " " + found.group(2)

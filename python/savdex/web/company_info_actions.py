@@ -26,18 +26,17 @@ from savdex.web.actions import form
 from savdex.web.cabinet import SERVICE_TYPES, _rows, company_of
 from savdex.web.city_choice import city_in_country, resolve_other
 from savdex.web.company_profile_actions import (
-    CASTS,
     FREE_FORMS,
     PROFILE_FIELDS,
     _country_code,
     _country_id,
-    _search_text,
     _tin,
     _unique_tin,
     changed_profile_fields,
     locked_fields,
     mask_free_text,
     normalize_tin,
+    save_profile,
 )
 from savdex.web.forms import action, input_of
 from savdex.web.listing_actions import _stamp
@@ -155,6 +154,9 @@ def _payload(ctx: Context, company: dict[str, Any]) -> dict[str, Any]:
         },
         "locked_until": _date(locked_until(company)),
         "locked_fields": list(locked_fields(company)),
+        # Проверенная компания: форма предупредит, что смена названия или
+        # реквизитов снимает отметку
+        "verified": int(company["verification_level"] or 0) > 0,
         "changed_at": _date(company.get("profile_changed_at")),
         "cooldown_months": COOLDOWN_MONTHS,
         **_cooldown(company),
@@ -285,19 +287,12 @@ def update(request: HttpRequest) -> HttpResponse:
     if changed:
         values["profile_changed_at"] = eloquent.now()
 
-    eloquent.save(
-        ctx,
-        "companies",
-        company,
-        values,
-        section="companies",
-        model="Company",
-        saving=_search_text,
-        casts=CASTS,
-    )
+    unverified = save_profile(ctx, company, values)
     fresh = _rows("select * from companies where id = %s", [company["id"]])[0]
 
-    return _json({**_payload(ctx, fresh), "message": ctx.t("messages.company.saved")})
+    message = "messages.company.saved_unverified" if unverified else "messages.company.saved"
+
+    return _json({**_payload(ctx, fresh), "message": ctx.t(message)})
 
 
 @form()

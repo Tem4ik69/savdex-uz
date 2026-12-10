@@ -17,15 +17,15 @@ from savdex.data import contacts_cleanup
 
 _NAMES = {
     "listings": "объявлений (текст и переводы)",
-    "attributes": "значений полей раздела",
-    "companies": "компаний (название, описание)",
+    "attributes": "значений полей раздела и деталей товара",
+    "companies": "компаний (название, описание, своя категория)",
     "replies": "ответов на отзывы",
     "websites": "контактов «Сайт» не с адресом сайта — скрыть",
 }
 
 
 class Command(BaseCommand):
-    help = "Н21: контакты в старых текстах — «[•••]», «Сайт» с телефоном — скрыть"
+    help = "Н21: контакты в старых текстах — «[•••]», «Сайт» не с адресом сайта — скрыть"
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--apply", action="store_true", help="Записать (иначе только счёт)")

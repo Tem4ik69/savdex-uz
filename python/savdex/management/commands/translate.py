@@ -4,7 +4,8 @@
 Заменяет у Laravel очередь TranslateListing/TranslateResume/
 TranslateTender/TranslateNewsPost, ежечасный добор и translations:fill.
 Каждый проход: очередь текстов страниц (content_translations), затем
-объявления, резюме, закупки и новости, которым не хватает переводов.
+объявления, закупки и новости, которым не хватает переводов. Резюме
+не переводятся (savdex/translation_jobs.py).
 Проход раз в --every секунд, поэтому опубликованное через Django
 переводится за минуту, а не ждёт часового добора.
 

@@ -1,8 +1,9 @@
 """
 Этап 5, шаг 22: машинный перевод на Python (manage.py translate) —
-объявления, резюме, закупки, новости (как задачи TranslateListing,
-TranslateResume, TranslateTender, TranslateNewsPost у Laravel) и тексты
-страниц (translations:fill).
+объявления, закупки, новости (как задачи TranslateListing,
+TranslateTender, TranslateNewsPost у Laravel) и тексты страниц
+(translations:fill). Резюме не переводятся, контакты в текстах
+переводчику не показываются.
 
 Переводчик — заглушка, HTTP-сервер (SAVDEX_TRANSLATE_URL). Перевод —
 «<язык>:<текст>»; текст со словом FAIL — ошибка 500, RATE — отказ 429.
@@ -15,6 +16,7 @@ search_text и то, тронута ли строка (updated_at).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -33,11 +35,16 @@ pytestmark = нужна_база
 ВКЛЮЧЁН = {"MACHINE_TRANSLATION_ENABLED": "true"}
 
 
+#: Что ушло в переводчик
+ПОЛУЧЕНО: list[str] = []
+
+
 class _Заглушка(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         query = parse_qs(urlparse(self.path).query)
         length = int(self.headers.get("Content-Length") or 0)
         text = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True).get("q", [""])[0]
+        ПОЛУЧЕНО.append(text)
 
         if "FAIL" in text or "RATE" in text:
             self.send_response(500 if "FAIL" in text else 429)
@@ -45,7 +52,13 @@ class _Заглушка(BaseHTTPRequestHandler):
 
             return
 
-        body = json.dumps([[[f"{query['tl'][0]}:{text}", text]]]).encode()
+        answer = f"{query['tl'][0]}:{text}"
+
+        # Служба, которая не сохраняет метки на месте контактов
+        if "Без меток" in text:
+            answer = re.sub(r"\[\[\d+\]\]", "", answer)
+
+        body = json.dumps([[[answer, text]]]).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -229,68 +242,78 @@ def _резюме() -> int:
     return int(rid)
 
 
-ДЕСЯТЬ = [{"position": f"Должность {i}", "duties": "Учёт" if i % 2 else ""} for i in range(10)]
+def test_резюме_не_уходит_в_переводчик(переводчик):
+    """Резюме — персональные данные: за границу не уходит ни слова, и проходы его не ждут."""
+    from savdex import translation_jobs
 
-
-def места(код: str, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """
-    Места работы: переводятся первые восемь (их и читают), дальше —
-    пустые строки на тех же местах; пустые обязанности — null.
-    """
-    return [
-        {
-            "position": f"{код}:{job['position']}" if i < 8 else None,
-            "duties": f"{код}:{job['duties']}" if job["duties"] and i < 8 else None,
-        }
-        for i, job in enumerate(jobs)
-    ]
-
-
-@pytest.mark.parametrize(
-    ("about", "jobs", "jobs_i18n", "ждём"),
-    [
-        (
-            "Опыт 10 лет", ДЕСЯТЬ, None,
-            (переводы("Опыт 10 лет"), переводы(lambda к: места(к, ДЕСЯТЬ))),
-        ),
-        (
-            None, [{"position": "Бухгалтер", "duties": None}], '{"en":[{"position":"x"}]}',
-            (
-                [],
-                переводы(
-                    lambda к: места(к, [{"position": "Бухгалтер", "duties": None}]),
-                    {"en": [{"position": "x"}]},
-                ),
-            ),
-        ),
-        ("О себе FAIL", [], None, ([], [])),
-    ],
-)  # fmt: skip
-def test_резюме(переводчик, about, jobs, jobs_i18n, ждём):
     rid = _резюме()
-
-    def подготовить() -> None:
-        sql(
-            "update resumes set about = %s, jobs = %s::json, title_i18n = null, about_i18n = null, "
-            "jobs_i18n = %s::json, updated_at = now() - interval '1 day' where id = %s",
-            [about, json.dumps(jobs, ensure_ascii=False), jobs_i18n, rid],
-        )
-
-    [(заголовки, о_себе, работа, тронута)] = перевести(
-        переводчик,
-        подготовить,
-        lambda: sql(
-            "select title_i18n::text, about_i18n::text, jobs_i18n::text, "
-            "updated_at > now() - interval '1 hour' from resumes where id = %s",
-            [rid],
-        ),
-        ["--kind", "resumes", "--id", str(rid)],
+    sql("delete from content_translations")
+    sql(
+        "update resumes set title = 'Главбух-соискатель', about = 'О себе соискателя', "
+        "jobs = %s::json, title_i18n = null, about_i18n = null, jobs_i18n = null, "
+        "status = 'published', deleted_at = null where id = %s",
+        [json.dumps([{"position": "Место соискателя", "duties": "Учёт"}]), rid],
     )
+    ПОЛУЧЕНО.clear()
+    _python(переводчик, "--once")
+    _python(переводчик, "--once")
 
-    json_столбец(заголовки, переводы("Бухгалтер"))
-    json_столбец(о_себе, ждём[0])
-    json_столбец(работа, ждём[1])
-    assert тронута is True
+    assert not [т for т in ПОЛУЧЕНО if "соискател" in т]
+    assert sql("select title_i18n, about_i18n, jobs_i18n from resumes where id = %s", [rid]) == [
+        (None, None, None)
+    ]
+    # Вида «резюме» среди заданий нет — повторять нечего
+    assert "resumes" not in translation_jobs.CATCHUP
+
+
+def _ждут_перевода() -> list[int]:
+    """Номера объявлений из запроса добора (CATCHUP)."""
+    from savdex.translation_jobs import CATCHUP
+
+    _, запрос, порция = CATCHUP["listings"]
+
+    return [номер for (номер,) in sql(запрос, [порция])]
+
+
+def test_контакты_объявления_не_уходят_в_переводчик(переводчик):
+    lid = _объявление()
+    sql("delete from content_translations")
+    описание = "Звоните +998 90 123-45-67 или sales@cement.uz, телеграм @cement_uz"
+    sql(
+        "update listings set title = 'Цемент', description = %s, title_i18n = null, "
+        "description_i18n = null, status = 'active' where id = %s",
+        [описание, lid],
+    )
+    ПОЛУЧЕНО.clear()
+    _python(переводчик, "--kind", "listings", "--id", str(lid))
+    [(описания,)] = sql("select description_i18n::text from listings where id = %s", [lid])
+
+    assert any(т.startswith("Звоните [[") for т in ПОЛУЧЕНО)
+    assert not [т for т in ПОЛУЧЕНО if "123-45-67" in т or "cement" in т]
+    assert json.loads(описания) == переводы(описание)
+
+
+def test_потерянные_метки_не_держат_очередь(переводчик):
+    """Переводчик всегда теряет метки: после одного прохода запись переведена и не ждёт."""
+    lid = _объявление()
+    sql("delete from content_translations")
+    описание = "Без меток: +998 90 123-45-67, почта sales@cement.uz и всё"
+    sql(
+        "update listings set title = 'Без меток 90 123 45 67', description = %s, "
+        "title_i18n = null, description_i18n = null, status = 'active' where id = %s",
+        [описание, lid],
+    )
+    ждут = _ждут_перевода()
+    assert lid in ждут
+    ПОЛУЧЕНО.clear()
+    _python(переводчик, "--once")
+    [(описания,)] = sql("select description_i18n::text from listings where id = %s", [lid])
+
+    assert lid not in _ждут_перевода()
+    assert not [т for т in ПОЛУЧЕНО if "123" in т or "cement" in т]
+    assert json.loads(описания)["en"] == (
+        "en:Без меток: +998 90 123-45-67, en:почта sales@cement.uz en:и всё"
+    )
 
 
 # ── Закупки и новости ───────────────────────────────────────────────
@@ -529,18 +552,3 @@ def test_добор_после_правки_описания_закупки(пе
     [(описания,)] = sql("select description_i18n::text from tenders where id = %s", [tid])
 
     assert json.loads(описания) == переводы("Новые условия поставки")
-
-
-def test_добор_после_правки_резюме(переводчик):
-    """Резюме: должность переведена, «о себе» после правки — нет: добор переводит его."""
-    rid = _резюме()
-    sql("delete from content_translations")
-    sql(
-        "update resumes set about = 'Опыт десять лет', title_i18n = %s::json, about_i18n = null, "
-        "jobs = null, jobs_i18n = null, status = 'published', deleted_at = null where id = %s",
-        [json.dumps(переводы("Бухгалтер")), rid],
-    )
-    _python(переводчик, "--once")
-    [(о_себе,)] = sql("select about_i18n::text from resumes where id = %s", [rid])
-
-    assert json.loads(о_себе) == переводы("Опыт десять лет")
