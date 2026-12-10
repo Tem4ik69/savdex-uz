@@ -27,11 +27,11 @@ from savdex.web.actions import form
 from savdex.web.cabinet import _rows, _seo, company_of, page
 from savdex.web.forms import action, back, flash, input_of, invalid
 from savdex.web.listing_actions import _stamp
-from savdex.web.request import context
 from savdex.web.resume_actions import IMAGE_MIMES
 from savdex.web.resumes import count_view
 from savdex.web.seo import Seo
 from savdex.web.shared import Context
+from savdex.web.throttle import throttled
 from savdex.web.validation import Check, _passes, validate
 from savdex.web.views import not_found
 from savdex.web.visibility import company_visible
@@ -258,12 +258,12 @@ def page_or_store(request: HttpRequest) -> HttpResponse:
 
 
 def show(request: HttpRequest, token: str) -> HttpResponse:
+    """/card/<код>: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, lambda ctx: _show(ctx, token), "cards")
+
+
+def _show(ctx: Context, token: str) -> HttpResponse:
     """GET /card/<token>: визитка и кнопка на страницу компании."""
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
-
     found = _rows(
         "select k.*, c.name as owner_name, c.slug as owner_slug, c.logo_path as owner_logo, "
         "c.status as owner_status from company_cards k "
