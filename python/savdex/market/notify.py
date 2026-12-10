@@ -7,8 +7,11 @@ savdex/market/warehouse.py (_notify_ready).
 Покупателю:
 - «оформлен» — заказ с оплатой при получении (картой — после оплаты);
 - «оплачен» — пришла оплата картой;
-- «отменён» — с причиной (покупатель, сотрудник, не оплачен, не забран,
-  отказ при получении); оплаченный картой — «деньги вернутся на карту».
+- «отменён» — с причиной: своей (покупатель), по сроку (не оплачен, не
+  собран, не забран за N дней) или общей — «отказ при получении», «отменён
+  администратором»: слова сотрудника остаются внутри (cancel_reason,
+  история заказа, журнал действий), см. _cancel_reason; оплаченный картой —
+  «деньги вернутся на карту».
 
 Продавцу — каждому сотруднику его компании, только его часть:
 - «новый заказ» — когда заказ ему виден: при получении — сразу, картой —
@@ -23,7 +26,7 @@ savdex/market/warehouse.py (_notify_ready).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from django.db import transaction
@@ -71,13 +74,31 @@ def _later(job: Callable[[], None]) -> None:
 def _order(order_id: int) -> dict[str, Any] | None:
     return one(
         "select o.id, o.number, o.status, o.payment_method, o.total, o.paid_at, o.cancel_reason, "
-        "o.buyer_user_id, u.locale from market_orders o join users u on u.id = o.buyer_user_id "
+        "o.pickup_outcome, o.buyer_user_id, u.locale from market_orders o "
+        "join users u on u.id = o.buyer_user_id "
         "where o.id = %s",
         [order_id],
     )
 
 
-def _to_buyer(order_id: int, key: str, tone: str) -> None:
+#: Чью причину отмены покупатель видит дословно: свою и по сроку (её пишет
+#: сам сайт — «не забран за 7 дн.»)
+_OPEN_REASONS = frozenset({"buyer", "system"})
+
+
+def _cancel_reason(order: Mapping[str, Any], actor: str, locale: str) -> str:
+    """Причина отмены для покупателя; отменил сотрудник — общая, без его слов."""
+    if actor in _OPEN_REASONS:
+        # Точку ставит само уведомление
+        return str(order["cancel_reason"] or "—").rstrip(".")
+
+    code = "refused" if order["pickup_outcome"] == "refused" else "cancelled"
+    text = t(f"staff.reason.{code}", locale)
+
+    return text[:1].lower() + text[1:]
+
+
+def _to_buyer(order_id: int, key: str, tone: str, actor: str = "system") -> None:
     order = _order(order_id)
 
     if order is None:
@@ -92,7 +113,7 @@ def _to_buyer(order_id: int, key: str, tone: str) -> None:
             f"notify.order_{key}_body",
             locale,
             total=_money(int(order["total"])),
-            reason=order["cancel_reason"] or "—",
+            reason=_cancel_reason(order, actor, locale),
         ),
         _url(f"/orders/{order['number']}"),
         tone,
@@ -154,14 +175,15 @@ def order_paid(order_id: int) -> None:
     _later(job)
 
 
-def order_cancelled(order_id: int, seller_saw: bool, refund: bool) -> None:
+def order_cancelled(order_id: int, seller_saw: bool, refund: bool, actor: str) -> None:
     """
     Отменён (любым путём: покупатель, сотрудник, срок, «не забрал», отказ):
-    покупателю — с причиной; продавцам — если заказ им уже был виден.
+    покупателю — с причиной (``actor`` — кто отменил: _cancel_reason);
+    продавцам — если заказ им уже был виден.
     """
 
     def job() -> None:
-        _to_buyer(order_id, "refund" if refund else "cancelled", "warning")
+        _to_buyer(order_id, "refund" if refund else "cancelled", "warning", actor)
 
         if seller_saw:
             _to_sellers(order_id, "cancelled", "warning")
