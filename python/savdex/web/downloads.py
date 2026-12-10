@@ -18,9 +18,10 @@ import json
 import re
 from functools import cache
 from pathlib import Path
+from typing import cast
 from urllib.parse import quote
 
-from django.http import HttpRequest, HttpResponse
+from django.http import FileResponse, HttpRequest, HttpResponse
 
 from savdex.laravel_storage import private_root
 from savdex.web import filetype, visibility
@@ -56,6 +57,10 @@ _BY_EXTENSION = {
     "webp": "image/webp",
 }
 
+#: Управляющие знаки и знаки направления письма: в заголовке они — ошибка 500
+#: или имя, которое на экране не то, что на деле
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069]+")
+
 _TOKEN = re.compile(r"^[a-z0-9!#$%&'*.^_`|~-]+$", re.IGNORECASE)
 
 
@@ -85,6 +90,7 @@ def _quote(value: str) -> str:
 
 def disposition(kind: str, filename: str) -> str:
     """ResponseHeaderBag::makeDisposition с запасом fallbackName (Str::ascii без «%»)."""
+    filename = _CONTROL.sub(" ", filename).strip() or "file"
     fallback = str_ascii(filename).replace("%", "")
     params = [f"filename={_quote(fallback)}"]
 
@@ -96,7 +102,7 @@ def disposition(kind: str, filename: str) -> str:
 
 def mime_type(path: Path) -> str | None:
     """Flysystem LocalFilesystemAdapter::mimeType: finfo, затем расширение."""
-    found = filetype.mime_type(path.read_bytes())
+    found = filetype.mime_type_of(path)
 
     if found is None or found in _INCONCLUSIVE:
         return _BY_EXTENSION.get(path.suffix.lstrip(".").lower())
@@ -105,25 +111,29 @@ def mime_type(path: Path) -> str | None:
 
 
 def _file_response(path: Path, kind: str, name: str) -> HttpResponse:
-    """FilesystemAdapter::response: тип, размер, Content-Disposition."""
-    content = path.read_bytes()
-    kind_of = mime_type(path)
+    """
+    FilesystemAdapter::response: тип, размер, Content-Disposition. Файл
+    уходит потоком, а не читается в память целиком.
+    """
+    kind_of = mime_type(path) or "application/octet-stream"
 
     # Response::prepare у Symfony: текстовому типу — кодировка
-    if kind_of is not None and kind_of.startswith("text/") and "charset" not in kind_of:
+    if kind_of.startswith("text/") and "charset" not in kind_of:
         kind_of += "; charset=utf-8"
 
-    response = HttpResponse(content, content_type=kind_of)
-    response["Content-Length"] = str(len(content))
+    response = FileResponse(path.open("rb"), content_type=kind_of)
+    response["Content-Length"] = str(path.stat().st_size)
     response["Content-Disposition"] = disposition(kind, name)
     response["Cache-Control"] = "no-cache, private"
 
-    return response
+    # Виды сайта объявлены как HttpResponse; у потокового ответа те же
+    # заголовки, нет только content — его у скачивания никто не читает
+    return cast(HttpResponse, response)
 
 
 def _human_name(title: str) -> str:
     """Название без слэшей и точек по краям: Content-Disposition их не принимает."""
-    return re.sub(r"[/\\]+", "-", title).strip(" .-")
+    return _CONTROL.sub(" ", re.sub(r"[/\\]+", "-", title)).strip(" .-")
 
 
 def _viewer_company(ctx: Context) -> int | None:
@@ -140,7 +150,8 @@ def company_file(request: HttpRequest, document_id: str) -> HttpResponse:
 def _company_file(ctx: Context, document_id: int) -> HttpResponse:
     """
     Своим — всё, прочим — материалы с визитки действующей компании:
-    у заблокированной и удалённой визитки нет, нет и файлов.
+    у заблокированной и удалённой визитки нет, нет и файлов. Материал,
+    отклонённый модератором, — тоже только своим.
 
     Документы проверки (свидетельство, лицензии, сертификаты) — только
     своим, даже одобренные: в них ИНН, печати и подписи, компания даёт
@@ -161,7 +172,12 @@ def _company_file(ctx: Context, document_id: int) -> HttpResponse:
     document = rows[0]
     own = _viewer_company(ctx) == document["company_id"]
     material = document["type"] in ("presentation", "price_list", "catalog", "other")
-    visible = document["company_status"] == "active" and document["is_public"] and material
+    visible = (
+        document["company_status"] == "active"
+        and document["is_public"]
+        and material
+        and document["moderation_status"] != "rejected"
+    )
 
     if not own and not visible:
         return not_found(ctx)

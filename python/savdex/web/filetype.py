@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
 import threading
 from functools import cache
+from pathlib import Path
 
 #: MimeTypes::MAP Symfony: тип → первое расширение (выдержка, см. выше)
 EXTENSIONS = {
@@ -70,6 +72,8 @@ class _Magic:
         lib.magic_load.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         lib.magic_buffer.restype = ctypes.c_char_p
         lib.magic_buffer.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        lib.magic_file.restype = ctypes.c_char_p
+        lib.magic_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         self.lib = lib
         self.cookie = lib.magic_open(_MAGIC_MIME_TYPE)
 
@@ -79,6 +83,13 @@ class _Magic:
     def mime(self, data: bytes) -> str | None:
         with _lock:
             found = self.lib.magic_buffer(self.cookie, data, len(data))
+
+        return found.decode("ascii", "replace") if found else None
+
+    def mime_of(self, path: Path) -> str | None:
+        """То же по файлу на диске: libmagic сам читает столько, сколько нужно."""
+        with _lock:
+            found = self.lib.magic_file(self.cookie, os.fsencode(path))
 
         return found.decode("ascii", "replace") if found else None
 
@@ -118,6 +129,17 @@ def mime_type(data: bytes) -> str | None:
     magic = _magic()
 
     return magic.mime(data) if magic is not None else _sniff(data[:64])
+
+
+def mime_type_of(path: Path) -> str | None:
+    """mime_type файла на диске — без чтения его целиком в память."""
+    magic = _magic()
+
+    if magic is not None:
+        return magic.mime_of(path)
+
+    with path.open("rb") as file:
+        return _sniff(file.read(64))
 
 
 def guess_extension(data: bytes) -> str | None:
