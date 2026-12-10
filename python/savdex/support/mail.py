@@ -724,17 +724,18 @@ def run(limit: int = LIMIT) -> Pass:
     if settings is None:
         return report
 
-    if not authserv_id():
-        log.warning(
-            "SUPPORT_MAIL_AUTHSERV_ID не задана: письма не привязываются к учётным записям "
-            "(docs/support-mail.md)"
-        )
-
     with imaplib.IMAP4_SSL(settings.host, settings.port, timeout=30) as box:
         box.login(settings.username, settings.password)
         box.select(settings.folder)
         _, found = box.uid("search", None, "UNSEEN")  # type: ignore[arg-type]
         uids = (found[0] or b"").split()[:limit] if found else []
+
+        # Только когда есть что разбирать, а не каждую минуту
+        if uids and not authserv_id():
+            log.warning(
+                "SUPPORT_MAIL_AUTHSERV_ID не задана: письма не привязываются к учётным записям "
+                "(docs/support-mail.md)"
+            )
 
         for uid in uids:
             _, fetched = box.uid("fetch", uid.decode(), "(BODY.PEEK[])")
