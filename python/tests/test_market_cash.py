@@ -346,6 +346,15 @@ def test_склад_ведёт_заказ_до_выдачи(сайт):
     склад = _сотрудник("warehouse")
     карточка = f"/py/admin/market/order/{pk}/"
 
+    # Роль без своего склада заказы не двигает — как на экране склада
+    _, ничей = django(склад, ("get", карточка + "change/", None))
+    assert ничей["status"] == 200 and "В сборку" not in ничей["body"]
+    sql(
+        "insert into market_warehouse_staff (warehouse_id, user_id) "
+        "select id, %s from market_warehouses where code = 'test-sklad'",
+        [склад],
+    )
+
     _, страница = django(склад, ("get", карточка + "change/", None))
     assert страница["status"] == 200
     assert "В сборку" in страница["body"]

@@ -2108,3 +2108,19 @@ def picking_sql(warehouse_id: int) -> tuple[str, list[Any]]:
         f"  where ws.user_id = {started_by}) and {whole}))))",
         [warehouse_id, warehouse_id, warehouse_id],
     )
+
+
+def picks(order_id: int, warehouse_ids: Collection[int]) -> bool:
+    """Собирает ли этот заказ один из складов (picking_sql) — для действий в админке."""
+    for warehouse_id in sorted(warehouse_ids):
+        picking, params = picking_sql(warehouse_id)
+
+        if one(
+            "select 1 as found from market_orders o "
+            "join market_warehouses w on w.id = %s and w.is_active "
+            f"where o.id = %s and {picking}",
+            [warehouse_id, order_id, *params],
+        ):
+            return True
+
+    return False
