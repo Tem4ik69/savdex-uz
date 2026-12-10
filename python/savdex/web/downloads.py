@@ -15,6 +15,7 @@ Flysystem (finfo по содержимому, а для неопределённ
 from __future__ import annotations
 
 import json
+import os
 import re
 from functools import cache
 from pathlib import Path
@@ -121,9 +122,12 @@ def _file_response(path: Path, kind: str, name: str) -> HttpResponse:
     if kind_of.startswith("text/") and "charset" not in kind_of:
         kind_of += "; charset=utf-8"
 
-    response = FileResponse(path.open("rb"), content_type=kind_of)
-    response["Content-Length"] = str(path.stat().st_size)
-    response["Content-Disposition"] = disposition(kind, name)
+    shown_as = disposition(kind, name)
+    file = path.open("rb")
+    response = FileResponse(file, content_type=kind_of)
+    # Размер — того файла, который открыт
+    response["Content-Length"] = str(os.fstat(file.fileno()).st_size)
+    response["Content-Disposition"] = shown_as
     response["Cache-Control"] = "no-cache, private"
 
     # Виды сайта объявлены как HttpResponse; у потокового ответа те же

@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.files.uploadedfile import UploadedFile
-from django.db import connection
+from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
 
 from savdex.guards import allowed_writes
@@ -129,11 +129,10 @@ def store(request: HttpRequest) -> HttpResponse:
     upload = data["file"]
     assert isinstance(upload, UploadedFile)
 
+    too_many = {"file": [ctx.t("messages.file.too_many", count=MAX_FILES, size=MAX_TOTAL_GB)]}
+
     if _over_limit(company["id"], upload.size or 0):
-        return invalid(
-            ctx,
-            {"file": [ctx.t("messages.file.too_many", count=MAX_FILES, size=MAX_TOTAL_GB)]},
-        )
+        return invalid(ctx, too_many)
 
     content = upload.read()
     extension = filetype.guess_extension(content)
@@ -169,13 +168,28 @@ def store(request: HttpRequest) -> HttpResponse:
     }
     columns = list(row)
 
-    with allowed_writes("company_documents"), connection.cursor() as cursor:
-        cursor.execute(
-            f"insert into company_documents ({', '.join(columns)}) "
-            f"values ({', '.join(['%s'] * len(columns))}) returning id",
-            list(row.values()),
-        )
-        row["id"] = cursor.fetchone()[0]
+    with (
+        transaction.atomic(),
+        allowed_writes("company_documents"),
+        connection.cursor() as cursor,
+    ):
+        # Загрузки одной компании — по очереди: предел считается заново под
+        # замком, вместе с файлами, записанными за время этой загрузки
+        cursor.execute("select id from companies where id = %s for update", [company["id"]])
+        fits = not _over_limit(company["id"], upload.size or 0)
+
+        if fits:
+            cursor.execute(
+                f"insert into company_documents ({', '.join(columns)}) "
+                f"values ({', '.join(['%s'] * len(columns))}) returning id",
+                list(row.values()),
+            )
+            row["id"] = cursor.fetchone()[0]
+
+    if not fits:
+        target.unlink(missing_ok=True)
+
+        return invalid(ctx, too_many)
 
     eloquent.journal(ctx, "created", "documents", "CompanyDocument", row, {"after": dict(row)})
 
