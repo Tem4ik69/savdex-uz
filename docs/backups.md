@@ -81,7 +81,9 @@ rclone copy files: ./storage
 
 ## Настройка (один раз)
 
-В GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
+В GitHub: **Settings → Environments → `production` → Add environment
+secret** — не в общие секреты репозитория. Берёт их релиз (prod.yml) и
+кладёт на машину базы; задача backup после переезда выключена.
 
 1. `BACKUP_DATABASE_URL` — в Render: база **savdex-db** → **Connect** →
    **External Database URL** (строка вида `postgresql://savdex:…@….render.com/savdex`).

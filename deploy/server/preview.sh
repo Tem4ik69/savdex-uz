@@ -140,6 +140,7 @@ secret() { openssl rand -hex 24; }
 # почты и телефоны (база может быть копией боевой)
 redact() {
     sed -E \
+        -e 's/(\|[[:space:]]*Пароль[[:space:]]*\|[[:space:]]*)[^|]*[^|[:space:]]/\1[скрыто]/g' \
         -e 's#(://)[^/@[:space:]]+@#\1[скрыто]@#g' \
         -e 's/(Bearer|Basic)[[:space:]]+[[:alnum:]._~+\/=-]+/\1 [скрыто]/g' \
         -e 's/((key|token|secret|passw[a-z]*|pwd|auth[a-z]*|signature|dsn)[[:alnum:]_-]*[\x22\x27]?[[:space:]]*[:=][[:space:]]*[\x22\x27]?)[^[:space:]\x22\x27,;&]+/\1[скрыто]/Ig' \
@@ -179,7 +180,6 @@ if [ ! -s "$ENV_DIR/app.env" ]; then
         echo "DJANGO_DATABASE_URL=postgresql://savdex_django:${DJANGO_DB_PASSWORD}@preview-db:5432/savdex"
         echo "CACHE_STORE=file"
         echo "LOG_CHANNEL=stderr"
-        echo "MAIL_MAILER=log"
         # Память общая с тестовым: без фоновых задач (расписание, перевод,
         # рассылки), два процесса Django
         echo "SAVDEX_BACKGROUND=0"
@@ -192,14 +192,20 @@ set_var "$ENV_DIR/app.env" DJANGO_ALLOWED_HOSTS "$DOMAIN,127.0.0.1,localhost"
 # X-Forwarded-For, который Caddy пишет сам (python/savdex/audit.py)
 set_var "$ENV_DIR/app.env" SAVDEX_CLIENT_IP_HEADERS ""
 
-# Почта и SMS — те же ключи, что у тестового, и только когда тестовый на
-# демо-данных (staging.yml переносит их туда только так): данные превью
-# тоже демо, письма и коды уходят лишь тем, кто проверяет
-if [ -f "$APP_HOME/demo-data" ] && [ -f "$APP_HOME/env/app.env" ]; then
+# Почта и SMS: по умолчанию наружу ничего не уходит — письма пишутся в
+# журнал приложения. Ключей тестового в превью нет, и оставшиеся от
+# прежних запусков убираются. Проверить настоящую отправку — отметка
+# $P/mail-keys, её ставят на машине руками (deploy/README.md), и только
+# когда тестовый на демо-данных
+sed -i -E '/^(MAIL|TELNYX)_[A-Z0-9_]+=/d' "$ENV_DIR/app.env"
+if [ -f "$P/mail-keys" ] && [ -f "$APP_HOME/demo-data" ] && [ -f "$APP_HOME/env/app.env" ]; then
+    echo "── Почта и SMS — с ключами тестового (отметка $P/mail-keys)"
     {
-        grep -E '^(MAIL|TELNYX)_[A-Z_]+=' "$APP_HOME/env/app.env" | grep -v '^MAIL_FROM_NAME=' || true
+        grep -E '^(MAIL|TELNYX)_[A-Z0-9_]+=' "$APP_HOME/env/app.env" | grep -v '^MAIL_FROM_NAME=' || true
         echo "MAIL_FROM_NAME='SAVDEX (превью)'"
     } | SAVDEX_ENV_FILE="$ENV_DIR/app.env" bash "$TOOLING/deploy/server/env-merge.sh" > /dev/null
+else
+    set_var "$ENV_DIR/app.env" MAIL_MAILER log
 fi
 
 # ── Прежнее превью — долой, пока собирается новое ──────────────────
@@ -249,7 +255,7 @@ if [ "$reset" = 1 ] || [ ! -f "$P/branch" ] || [ "$branch" != "$(cat "$P/branch"
     compose "$tag" down --remove-orphans
     # Файлы базы и загрузок принадлежат пользователям контейнеров —
     # стирает тоже контейнер
-    docker run --rm -v "$P/pg:/w/pg" -v "$P/data:/w/data" postgres:18 \
+    docker run --rm -v "$P/pg:/w/pg" -v "$P/data:/w/data" postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
         find /w/pg /w/data -mindepth 1 -delete
 fi
 
@@ -307,7 +313,7 @@ $DOMAIN {
 	# Domain вычёркивается. Совсем закроет отдельный домен тестового
 	reverse_proxy preview-app:10000 {
 		header_up Cookie "(?:^|;\s*)savdex-production-session=[^;]*" ""
-		header_down Set-Cookie "(?i);\s*domain=\.?savdex\.uz(?:;|$)" ";"
+		header_down Set-Cookie "(?i)(?:;\s*domain\s*=\s*\.?savdex\.uz\s*)+(?:;|$)" ";"
 	}
 
 	log {

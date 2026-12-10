@@ -35,6 +35,7 @@ compose() {
 # почты и телефоны (база может быть копией боевой)
 redact() {
     sed -E \
+        -e 's/(\|[[:space:]]*Пароль[[:space:]]*\|[[:space:]]*)[^|]*[^|[:space:]]/\1[скрыто]/g' \
         -e 's#(://)[^/@[:space:]]+@#\1[скрыто]@#g' \
         -e 's/(Bearer|Basic)[[:space:]]+[[:alnum:]._~+\/=-]+/\1 [скрыто]/g' \
         -e 's/((key|token|secret|passw[a-z]*|pwd|auth[a-z]*|signature|dsn)[[:alnum:]_-]*[\x22\x27]?[[:space:]]*[:=][[:space:]]*[\x22\x27]?)[^[:space:]\x22\x27,;&]+/\1[скрыто]/Ig' \
@@ -91,8 +92,8 @@ echo "── Демо-данные"
 compose exec -T -u www-data app sh -c \
     'cd /var/www/html && DJANGO_DATABASE_URL="$DB_URL" python/.venv/bin/python python/manage.py demo'
 
-# Отметка «боевых данных здесь нет»: только с ней staging.yml переносит
-# на тестовый ключи почты и SMS (письма отсюда пойдут по-настоящему)
+# Отметка «боевых данных здесь нет»: только с ней на тестовый вписывают
+# ключи почты и SMS (deploy/README.md; письма отсюда пойдут по-настоящему)
 date -Iseconds > "$APP_HOME/demo-data"
 
 echo "── Готово: тестовый сервер на демо-данных"

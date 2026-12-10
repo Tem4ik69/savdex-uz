@@ -5,7 +5,9 @@
 # - compose.web.yml — машина сайта: Caddy (HTTPS) перед приложением;
 #   адреса админки Caddy передаёт на машину админки;
 # - compose.admin.yml — машина админки (и фоновых задач): приложение
-#   слушает частный адрес машины, его видит только Caddy машины сайта.
+#   слушает частный адрес машины, его видит только Caddy машины сайта;
+# - compose.migrate.yml — машина админки, только разовый запуск migrate:
+#   адрес владельца базы (owner.env).
 #
 # Загруженные файлы (логотипы, фото, документы) и кэш — общая папка на
 # машине базы (NFS, deploy/server/bootstrap.sh, роль db): что загрузили
@@ -22,7 +24,7 @@ services:
     image: savdex:${SAVDEX_TAG:?версия образа}
     restart: unless-stopped
     env_file:
-      # Адрес базы с паролями — с машины базы (prod-db.sh → prod.yml)
+      # Адрес базы для роли Django — с машины базы (prod-db.sh → prod.yml)
       - ${SAVDEX_HOME:-/opt/savdex}/env/db.env
       # Ключи, почта, оплата, Telegram — перенесены с Render (prod.yml)
       - ${SAVDEX_HOME:-/opt/savdex}/env/app.env

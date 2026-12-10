@@ -40,7 +40,7 @@ SRC=$APP_HOME/src
 ENV_DIR=$APP_HOME/env
 WORK=$APP_HOME/backup
 STORAGE=/srv/savdex/storage
-RCLONE_IMAGE=rclone/rclone:1.68
+RCLONE_IMAGE=rclone/rclone:1.68@sha256:74c51b8817e5431bd6d7ed27cb2a50d8ee78d77f6807b72a41ef6f898845942b
 KEEP_DAYS=90
 
 what=${1:?db, files или check}
@@ -281,7 +281,7 @@ case "$what" in
         docker rm -f "$check_box" > /dev/null 2>&1 || true
         docker run -d --rm --name "$check_box" --network none --memory 1g \
             -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=restore_check \
-            postgres:18 -c shared_buffers=128MB -c fsync=off -c synchronous_commit=off \
+            postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 -c shared_buffers=128MB -c fsync=off -c synchronous_commit=off \
             -c full_page_writes=off > /dev/null
         # По TCP: во время первого запуска образ поднимает базу только на сокете
         for _ in $(seq 1 60); do
