@@ -67,6 +67,16 @@ POINT_SHIFT_SECONDS = 12 * 3600
 _SEEN_KEY = "market_point_seen"
 _SINCE_KEY = "market_point_since"
 
+#: Код входа сотрудника пункта в Telegram (решение Тимура 7.12): после
+#: пароля экран пункта открывается только с кодом из бота SavdEx. В
+#: сообщении — только код, без имени и других данных человека.
+POINT_CODE_TTL = 5 * 60
+POINT_CODE_TRIES = 5
+POINT_CODE_RESEND = 60
+POINT_CODE_PER_HOUR = 5
+_CODE_KEY = "market_point_code"
+_CODE_OK_KEY = "market_point_code_ok"
+
 
 def _json(data: Any, status: int = 200) -> JsonResponse:  # noqa: ANN401
     response = JsonResponse(
@@ -95,10 +105,13 @@ def _options(value: Any) -> str:  # noqa: ANN401
 class _Staff:
     """Сотрудник, его место (склад или пункт) и язык ответа — для одного запроса."""
 
-    def __init__(self, admin: Admin, place: dict[str, Any], locale: str) -> None:
+    def __init__(
+        self, admin: Admin, place: dict[str, Any], locale: str, ctx: Context | None = None
+    ) -> None:
         self.admin = admin
         self.place = place
         self.locale = locale
+        self.ctx = ctx
 
     @property
     def id(self) -> int:
@@ -126,7 +139,7 @@ def _context(request: HttpRequest) -> Context:
 
 
 def _who(
-    request: HttpRequest, ability: str, kind: str
+    request: HttpRequest, ability: str, kind: str, *, need_code: bool = True
 ) -> tuple[_Staff | None, Context | None, HttpResponse | None]:
     """
     Сотрудник с правом ``ability`` и его место ``kind`` (warehouse | point)
@@ -176,7 +189,41 @@ def _who(
             ),
         )
 
-    return _Staff(admin, found[0], ctx.locale), ctx, None
+    # Код из Telegram — сотруднику пункта, кроме самих адресов кода
+    if kind == "point" and not everything and need_code and not _point_code_ok(ctx, admin.id):
+        return (
+            None,
+            ctx,
+            _json({"message": t("staff.code_needed", ctx.locale), "needCode": True}, 401),
+        )
+
+    return _Staff(admin, found[0], ctx.locale, ctx), ctx, None
+
+
+def _point_store(ctx: Context) -> Any:  # noqa: ANN401
+    from savdex.web import session
+
+    started = session.start(ctx.request)
+
+    return started[0] if started is not None else None
+
+
+def _point_code_ok(ctx: Context, admin_id: int) -> bool:
+    """Код из Telegram в этой сессии уже введён — этим сотрудником."""
+    store = _point_store(ctx)
+
+    return store is not None and warehouse._count(store.get(_CODE_OK_KEY)) == admin_id
+
+
+def _code_hash(admin_id: int, value: str) -> str:
+    import hashlib
+    import hmac
+
+    from django.conf import settings
+
+    message = f"market-point-code:{admin_id}:{value}".encode()
+
+    return hmac.new(str(settings.SECRET_KEY).encode(), message, hashlib.sha256).hexdigest()
 
 
 def _point_session_over(ctx: Context) -> bool:
@@ -241,14 +288,14 @@ def _record(
 
 
 def _get(
-    ability: str, kind: str
+    ability: str, kind: str, *, need_code: bool = True
 ) -> Callable[[Callable[..., HttpResponse]], Callable[..., HttpResponse]]:
     """Чтение: GET, сотрудник и его место — первым аргументом."""
 
     def decorate(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
         @form("GET")
         def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-            staff, _, refused = _who(request, ability, kind)
+            staff, _, refused = _who(request, ability, kind, need_code=need_code)
 
             if refused is not None:
                 return refused
@@ -274,14 +321,14 @@ def _refusal(staff: _Staff, error: warehouse.WarehouseError) -> JsonResponse:
 
 
 def _post(
-    ability: str, kind: str
+    ability: str, kind: str, *, need_code: bool = True
 ) -> Callable[[Callable[..., HttpResponse]], Callable[..., HttpResponse]]:
     """Запись: POST с токеном CSRF; отказ склада — 409 с текстом."""
 
     def decorate(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
         @form()
         def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-            staff, _, refused = _who(request, ability, kind)
+            staff, _, refused = _who(request, ability, kind, need_code=need_code)
 
             if refused is not None:
                 return refused
@@ -1625,3 +1672,98 @@ def my_removal_cancel(request: HttpRequest, number: str) -> HttpResponse:
             ),
         }
     )
+
+
+# ── Пункт: код входа из Telegram ────────────────────────────────────
+
+
+@_post(PICKUP_ABILITY, "point", need_code=False)
+def point_code_send(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]) -> HttpResponse:
+    """
+    Прислать код входа в Telegram, привязанный к аккаунту («Настройки →
+    Telegram»). Не чаще раза в минуту и не больше пяти в час; в сообщении —
+    только код.
+    """
+    import secrets
+    import time
+
+    from savdex.web import messaging, throttle
+
+    assert staff.ctx is not None
+    store = _point_store(staff.ctx)
+
+    if store is None:
+        return staff.say("code_unavailable", 503)
+
+    user = one(
+        "select telegram_chat_id from users where id = %s and deleted_at is null", [staff.admin.id]
+    )
+    chat = str((user or {}).get("telegram_chat_id") or "").strip()
+
+    if chat == "":
+        return _json(
+            {
+                "message": staff.t("staff.telegram_not_linked"),
+                "settings": staff.ctx.url("/cabinet/settings#telegram"),
+            },
+            409,
+        )
+
+    moment = int(time.time())
+    current = store.get(_CODE_KEY)
+
+    if isinstance(current, dict) and moment - int(current.get("sent", 0)) < POINT_CODE_RESEND:
+        return staff.say("code_wait", 429)
+
+    hour_key = f"market-point-code:{staff.admin.id}"
+
+    if throttle.too_many(hour_key, POINT_CODE_PER_HOUR):
+        return staff.say("code_too_many", 429)
+
+    value = f"{secrets.randbelow(1_000_000):06d}"
+
+    if not messaging.telegram(chat, staff.t("staff.code_message", code=value)):
+        return staff.say("code_unavailable", 503)
+
+    throttle.hit(hour_key, 3600)
+    store.put(
+        _CODE_KEY,
+        {"hash": _code_hash(staff.admin.id, value), "sent": moment, "tries": 0},
+    )
+
+    return _json({"message": staff.t("staff.code_sent"), "ttl": POINT_CODE_TTL})
+
+
+@_post(PICKUP_ABILITY, "point", need_code=False)
+def point_code_verify(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]) -> HttpResponse:
+    """Проверить код: пять неверных попыток или пять минут — нужен новый код."""
+    import hmac
+    import time
+
+    assert staff.ctx is not None
+    store = _point_store(staff.ctx)
+    current = store.get(_CODE_KEY) if store is not None else None
+
+    if store is None or not isinstance(current, dict):
+        return staff.field("code", "code_expired")
+
+    if (
+        int(time.time()) - int(current.get("sent", 0)) > POINT_CODE_TTL
+        or int(current.get("tries", 0)) >= POINT_CODE_TRIES
+    ):
+        store.forget(_CODE_KEY)
+
+        return staff.field("code", "code_expired")
+
+    value = "".join(ch for ch in str(data.get("code") or "") if ch.isdigit())[:6]
+
+    if not hmac.compare_digest(str(current.get("hash", "")), _code_hash(staff.admin.id, value)):
+        current["tries"] = int(current.get("tries", 0)) + 1
+        store.put(_CODE_KEY, current)
+
+        return staff.field("code", "code_wrong")
+
+    store.forget(_CODE_KEY)
+    store.put(_CODE_OK_KEY, staff.admin.id)
+
+    return _json({"message": staff.t("staff.code_ok")})
