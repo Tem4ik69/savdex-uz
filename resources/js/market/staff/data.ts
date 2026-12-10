@@ -28,6 +28,8 @@ export interface StaffData<T> {
     error: string | null;
     /** 403 — не сотрудник этого склада или пункта; 401 — нужен вход */
     status: number | null;
+    /** Вошёл, но нужен код из Telegram — экран пункта (PointCode) */
+    needCode: boolean;
     reload: () => void;
     /** Поправить образец в браузере (на настоящих данных — перечитать с сервера) */
     patch: (change: (current: T) => T) => void;
@@ -62,6 +64,7 @@ export function useStaffData<T>(path: string | null, sample: () => T): StaffData
         loading: loaded.loading,
         error: isSample ? null : loaded.error,
         status: isSample ? null : loaded.status,
+        needCode: loaded.needCode,
         reload,
         patch,
     };

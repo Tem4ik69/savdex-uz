@@ -451,3 +451,49 @@ def test_предел_сотрудника_при_одновременных_п�
     assert sql("select status, pickup_code_attempts from market_orders where id = %s", [pk]) == [
         ("ready", 1)
     ]
+
+
+@нужна_база
+def test_код_входа_пункта_при_одновременных_попытках(сайт, место):  # noqa: F811
+    """
+    У кода входа осталась одна попытка, запросов три сразу: неверная
+    засчитывается одна, остальным — «попытки кончились», и верному коду тоже.
+    """
+    import datetime as dt
+
+    сотрудник = _в_пункт("pickup-code-race@savdex.uz", место["пункт"])
+    отправлен = int(time.time()) - 60
+    sql(
+        "insert into admin_actions (user_id, user_name, action, section, created_at) "
+        "select %s, 'x', 'point_code_failed', 'market_pickup', now() at time zone 'utc' "
+        "from generate_series(1, 4)",
+        [сотрудник],
+    )
+
+    def попытка(верный: bool, sent: int = отправлен) -> str:
+        return (
+            "from savdex.market import warehouse\n"
+            f"print(warehouse.point_code_attempt({сотрудник}, {sent}, {верный}, "
+            "tries=5, per_hour=25, ip=None))\n"
+        )
+
+    итоги = _разом(
+        [попытка(False)] * 3,
+        "select pg_advisory_xact_lock(hashtextextended(%s, %s))",
+        [warehouse._STAFF_LOCK, сотрудник],
+    )
+
+    assert итоги == ["over", "over", "wrong"], итоги
+    assert _python(попытка(True)) == "over"
+
+    # Код, отправленный после неудач, — со своими попытками, но за час по всем
+    # кодам — не больше общего предела
+    позже = int((dt.datetime.now(dt.UTC) + dt.timedelta(minutes=1)).timestamp())
+    assert _python(попытка(True, позже)) == "ok"
+    sql(
+        "insert into admin_actions (user_id, user_name, action, section, created_at) "
+        "select %s, 'x', 'point_code_failed', 'market_pickup', now() at time zone 'utc' "
+        "from generate_series(1, 20)",
+        [сотрудник],
+    )
+    assert _python(попытка(True, позже)) == "over"
