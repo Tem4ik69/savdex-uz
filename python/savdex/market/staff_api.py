@@ -1728,7 +1728,7 @@ def point_code_send(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]
     throttle.hit(hour_key, 3600)
     store.put(
         _CODE_KEY,
-        {"hash": _code_hash(staff.admin.id, value), "sent": moment, "tries": 0},
+        {"hash": _code_hash(staff.admin.id, value), "sent": moment},
     )
 
     return _json({"message": staff.t("staff.code_sent"), "ttl": POINT_CODE_TTL})
@@ -1736,7 +1736,11 @@ def point_code_send(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]
 
 @_post(PICKUP_ABILITY, "point", need_code=False)
 def point_code_verify(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]) -> HttpResponse:
-    """Проверить код: пять неверных попыток или пять минут — нужен новый код."""
+    """
+    Проверить код: пять неверных попыток или пять минут — нужен новый код.
+    Попытки считает база на сотрудника (warehouse.point_code_attempt), а не
+    сессия; в журнале действий — строка без самого кода.
+    """
     import hmac
     import time
 
@@ -1747,20 +1751,30 @@ def point_code_verify(request: HttpRequest, staff: _Staff, data: Mapping[str, An
     if store is None or not isinstance(current, dict):
         return staff.field("code", "code_expired")
 
-    if (
-        int(time.time()) - int(current.get("sent", 0)) > POINT_CODE_TTL
-        or int(current.get("tries", 0)) >= POINT_CODE_TRIES
-    ):
+    sent = int(current.get("sent", 0))
+
+    if int(time.time()) - sent > POINT_CODE_TTL:
         store.forget(_CODE_KEY)
 
         return staff.field("code", "code_expired")
 
     value = "".join(ch for ch in str(data.get("code") or "") if ch.isdigit())[:6]
 
-    if not hmac.compare_digest(str(current.get("hash", "")), _code_hash(staff.admin.id, value)):
-        current["tries"] = int(current.get("tries", 0)) + 1
-        store.put(_CODE_KEY, current)
+    result = warehouse.point_code_attempt(
+        staff.admin.id,
+        sent,
+        hmac.compare_digest(str(current.get("hash", "")), _code_hash(staff.admin.id, value)),
+        tries=POINT_CODE_TRIES,
+        per_hour=POINT_CODE_TRIES * POINT_CODE_PER_HOUR,
+        ip=audit.client_ip(request),
+    )
 
+    if result == "over":
+        store.forget(_CODE_KEY)
+
+        return staff.field("code", "code_expired")
+
+    if result == "wrong":
         return staff.field("code", "code_wrong")
 
     store.forget(_CODE_KEY)

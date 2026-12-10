@@ -1390,6 +1390,60 @@ def _staff_wrong_count(actor_user_id: int) -> int:
     return int(found["n"]) if found else 0
 
 
+def point_code_attempt(
+    actor_user_id: int, sent: int, matches: bool, *, tries: int, per_hour: int, ip: str | None
+) -> str:
+    """
+    Попытка ввести код входа на экран пункта (staff_api.point_code_verify):
+    ok, wrong или over — попытки этого кода кончились. Как у кода выдачи
+    (issue): попытки одного сотрудника — по очереди, под тем же замком, и
+    считаются строками журнала действий «point_code_failed» — на сотрудника,
+    а не на сессию. Предел — ``tries`` с момента отправки кода ``sent``
+    (секунды Unix) и ``per_hour`` за час по всем кодам.
+    """
+    from savdex.guards import allowed_writes
+
+    moment = datetime.now(UTC)
+
+    with transaction.atomic():
+        _lock_staff(actor_user_id)
+        found = one(
+            "select count(*) filter (where created_at >= %s) as by_code, count(*) as by_hour "
+            "from admin_actions where user_id = %s and action = 'point_code_failed' "
+            "and created_at >= %s",
+            [
+                datetime.fromtimestamp(sent, UTC).strftime("%Y-%m-%d %H:%M:%S"),
+                actor_user_id,
+                (moment - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+            ],
+        )
+        assert found is not None
+
+        if int(found["by_code"]) >= tries or int(found["by_hour"]) >= per_hour:
+            return "over"
+
+        if matches:
+            return "ok"
+
+        who = one("select name, admin_role from users where id = %s", [actor_user_id])
+
+        with allowed_writes("admin_actions"):
+            write(
+                "insert into admin_actions (user_id, user_name, user_role, action, section, "
+                "ip, created_at) values (%s, %s, %s, 'point_code_failed', 'market_pickup', "
+                "%s, %s)",
+                [
+                    actor_user_id,
+                    str(who["name"] if who else "—")[:120],
+                    who["admin_role"] if who else None,
+                    ip,
+                    now(),
+                ],
+            )
+
+    return "wrong"
+
+
 def _journal_failure(order_id: int, actor_user_id: int, result: str, ip: str | None) -> None:
     """
     Строка журнала о неудачном вводе кода — прямо в транзакции попытки (а не
