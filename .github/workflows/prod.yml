@@ -13,9 +13,9 @@
 # кандидата (откат; на крайний случай, в сводке — предупреждение). Не
 # слитую ветку — нельзя.
 #
-# Образ — тот же, что работал на тестовом: копируется с тестового сервера
-# (docker save → load, проверка по ID образа). Нет его там — собирается
-# на машине админки заново, с предупреждением.
+# Образ собирается на машине админки — из того же коммита, что проверен на
+# тестовом (deploy/server/prod-build.sh). Сам тестовый сервер в релизе не
+# участвует.
 #
 # Перед схемой базы — копия базы в хранилище с меткой release
 # (deploy/server/backup.sh db release). Не снялась — релиз останавливается
@@ -50,7 +50,8 @@
 # (Settings → Environments → production: одобрение владельца, только
 # основная ветка); переменные — там же или в Settings → Secrets and
 # variables → Actions:
-#   secrets.DEPLOY_SSH_KEY       тот же ключ, что у тестового; открытая часть — в машинах
+#   secrets.DEPLOY_SSH_KEY       ключ боевых машин; открытая часть — в машинах. У
+#                                тестового ключ свой (deploy/README.md, «Ключи SSH»)
 #   secrets.STAGING_PASSWORD     пароль на сайт на время репетиции (логин savdex)
 #   secrets.BACKUP_DATABASE_URL  база Render — для «копии с Render»
 #   secrets.BACKUP_PASSPHRASE    пароль шифрования копий (docs/backups.md)
@@ -67,7 +68,6 @@
 #   vars.PROD_DOMAIN             адрес сайта; не savdex.uz — сайт под паролем
 #   vars.PROD_KNOWN_HOSTS        ключи машин (строки known_hosts) — подскажет первый запуск
 #   vars.PROD_LIVE               true после переезда: «копия с Render» запрещена
-#   vars.STAGING_HOST, STAGING_HOST_KEY  тестовый сервер — образ берётся с него
 #
 # Репозиторий публичный, журналы Actions видят все: пароли, ключи и
 # значения настроек в журнал не выводятся.
@@ -261,8 +261,6 @@ jobs:
       DB_IP: ${{ vars.PROD_DB_IP }}
       SITE_DOMAIN: ${{ vars.PROD_DOMAIN || 'new.savdex.uz' }}
       KNOWN_HOSTS: ${{ vars.PROD_KNOWN_HOSTS }}
-      STAGING_HOST: ${{ vars.STAGING_HOST }}
-      STAGING_HOST_KEY: ${{ vars.STAGING_HOST_KEY }}
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
 
     steps:
@@ -383,13 +381,6 @@ jobs:
           # (prod-build.sh шлёт образ по частной сети)
           if ! grep -q "^$WEB_IP " ~/.ssh/known_hosts; then
             printf '%s %s\n' "$WEB_IP" "$(grep "^$HOST " ~/.ssh/known_hosts | cut -d' ' -f2-)" >> ~/.ssh/known_hosts
-          fi
-          # Тестовый — за образом; его ключ закреплён переменной, без неё
-          # образ просто соберётся заново. Блок — только с адресом: пустой
-          # HostName ssh считает ошибкой всего файла
-          if [ -n "$STAGING_HOST" ] && [ -n "$STAGING_HOST_KEY" ]; then
-            printf 'Host staging\n  HostName %s\n  User deploy\n  ConnectTimeout 20\n' "$STAGING_HOST" >> ~/.ssh/config
-            printf '%s %s\n' "$STAGING_HOST" "${STAGING_HOST_KEY//$'\r'/}" >> ~/.ssh/known_hosts
           fi
 
       - name: Подготовить машины
@@ -559,44 +550,16 @@ jobs:
             exit 1
           fi
 
-      - name: Образ с тестового
-        run: |
-          set -euo pipefail
-          tag=$(git rev-parse HEAD | cut -c1-12)
-          # Тот же образ, что работал на тестовом, — а не собранный заново:
-          # docker save там, docker load на машине админки, проверка по ID.
-          # Нет его на тестовом — prod-build.sh соберёт образ на машине
-          # админки, как раньше
-          if ssh admin "docker image inspect savdex:$tag" > /dev/null 2>&1; then
-            echo "::notice title=Образ::savdex:$tag уже есть на машине админки"
-            exit 0
-          fi
-          if [ -z "$STAGING_HOST" ] || [ -z "$STAGING_HOST_KEY" ]; then
-            echo "::warning title=Образ::Нет переменных STAGING_HOST и STAGING_HOST_KEY — образ соберётся на машине админки заново"
-            exit 0
-          fi
-          if ! id=$(ssh staging "docker image inspect -f '{{.Id}}' savdex:$tag" 2>/dev/null); then
-            echo "::warning title=Образ::На тестовом нет savdex:$tag — образ соберётся на машине админки заново"
-            exit 0
-          fi
-          start=$(date +%s)
-          if ! ssh staging "docker save savdex:$tag | gzip -1" | ssh admin 'gunzip | docker load' > /dev/null; then
-            echo "::warning title=Образ::Не удалось перенести образ с тестового — соберётся на машине админки заново"
-            exit 0
-          fi
-          got=$(ssh admin "docker image inspect -f '{{.Id}}' savdex:$tag")
-          if [ "$got" != "$id" ]; then
-            echo "::error title=Образ::На машине админки другой образ savdex:$tag ($got), чем на тестовом ($id)"
-            exit 1
-          fi
-          echo "::notice title=Образ::savdex:$tag — тот же, что на тестовом (${id:7:12}), перенесён за $(( $(date +%s) - start )) с"
-
       - name: Сборка образа
         run: |
           set -euo pipefail
-          # Образ уже перенесён с тестового — prod-build.sh не собирает, а
-          # только отправляет его на машину сайта
-          ssh admin "WEB_IP='$WEB_IP' bash /opt/savdex/src/deploy/server/prod-build.sh"
+          # Из коммита релиза, на машине админки — всегда, даже если образ с
+          # этим тегом там уже есть; затем — на машину сайта (prod-build.sh).
+          # Первая сборка — несколько минут, повторная — из кэша
+          sha=$(git rev-parse HEAD)
+          start=$(date +%s)
+          ssh admin "WEB_IP='$WEB_IP' SAVDEX_SHA='$sha' bash /opt/savdex/src/deploy/server/prod-build.sh"
+          echo "::notice title=Образ::savdex:${sha:0:12} собран на машине админки за $(( $(date +%s) - start )) с"
 
       - name: Админка и схема базы
         env:

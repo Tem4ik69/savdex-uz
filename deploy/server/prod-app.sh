@@ -305,3 +305,5 @@ docker image ls savdex --format '{{.Tag}}' \
     | grep -v -x -e "$TAG" -e "${previous:-$TAG}" \
     | tail -n +"$((KEEP_IMAGES - 1))" \
     | xargs -r -I{} docker image rm "savdex:{}" >/dev/null 2>&1 || true
+# Образ того же коммита, собранный раньше, остаётся без имени — его тоже
+docker image prune -f > /dev/null 2>&1 || true
