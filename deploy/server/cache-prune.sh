@@ -14,7 +14,7 @@
 #
 # Запускает cron пользователя deploy (ставит prod-db.sh) раз в сутки.
 # Файлы принадлежат www-data, поэтому удаляет root одноразового
-# контейнера (образ postgres:18 уже есть на машине).
+# контейнера (образ базы, compose.yml, уже есть на машине).
 set -euo pipefail
 
 CACHE=${SAVDEX_CACHE_PATH:-/srv/savdex/storage/cache}
@@ -23,7 +23,7 @@ if [ ! -d "$CACHE" ]; then
     exit 0
 fi
 
-docker run --rm --network none -v "$CACHE:/cache" postgres:18 bash -c '
+docker run --rm --network none -v "$CACHE:/cache" postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 bash -c '
     now=$(date +%s)
     total=0
     removed=0

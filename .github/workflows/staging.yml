@@ -10,18 +10,18 @@
 # Проверки двух слияний подряд могут закончиться не по порядку: коммит,
 # который старше уже выложенного, тестовый не заменяет.
 #
-# Вручную (Actions → staging → Run workflow) можно выложить любую ветку —
-# кандидатом такая выкладка не считается, а следующее слияние её заменит;
+# Вручную (Actions → staging → Run workflow) — только основная ветка:
+# выложить её ещё раз или вернуть прежний её коммит (поле «ref»).
+# Кандидатом такая выкладка не считается, а следующее слияние её заменит;
 # один раз — подготовить чистую машину (галочка «bootstrap»). Посмотреть
 # ветку до слияния, не трогая тестовый, — превью (preview.yml).
 #
 # Данные тестового — свои, на диске самой машины, не боевые: галочка
 # «сбросить на демо-данные» (и «да» в подтверждении) стирает базу и
 # файлы тестового и заводит придуманные компании, объявления и отзывы
-# (deploy/server/staging-reset.sh, manage.py demo). Галочка «ключи почты
-# и SMS» один раз переносит с боевой машины настройки MAIL_* и TELNYX_*:
-# письма и SMS с тестового уходят по-настоящему — поэтому только после
-# сброса на демо-данные.
+# (deploy/server/staging-reset.sh, manage.py demo). Ключи почты и SMS
+# тестового вписывают на машине руками (deploy/README.md, «Ключи почты и
+# SMS»): на боевые машины этот workflow не ходит.
 #
 # Образ собирается на самой машине (deploy/server/deploy.sh): так с
 # GitHub уходит только код, а не образ в сотни мегабайт.
@@ -30,8 +30,10 @@
 # пропускается и не краснеет.
 #
 # Секреты и переменные (Settings → Secrets and variables → Actions):
-#   secrets.DEPLOY_SSH_KEY     закрытый SSH-ключ, открытая часть — в машине
-#                              (тот же, что у боевых машин)
+#   secrets.STAGING_SSH_KEY    закрытый SSH-ключ тестового — в окружении
+#                              staging (Settings → Environments), открытая
+#                              часть — в машине. Нет его — берётся прежний
+#                              общий DEPLOY_SSH_KEY, с предупреждением
 #   secrets.STAGING_PASSWORD   пароль на тестовый сайт (логин savdex)
 #   vars.STAGING_HOST          публичный IP машины
 #   vars.STAGING_HOST_KEY      ключ машины («ssh-ed25519 AAAA…») — защищает
@@ -39,8 +41,6 @@
 #   vars.STAGING_DOMAIN        адрес сайта, по умолчанию staging.savdex.uz
 #   vars.STAGING_BOOTSTRAP_USER  пользователь образа ОС для подготовки
 #                              машины (root или ubuntu), по умолчанию root
-#   vars.PROD_HOST, PROD_KNOWN_HOSTS  боевая машина сайта — для галочки
-#                              «ключи почты и SMS» (как в prod.yml)
 #
 # Репозиторий публичный, журналы Actions видят все: пароли и ключи
 # в журнал не выводятся — пароль уходит на сервер через stdin.
@@ -56,7 +56,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Ветка или коммит (пусто — основная ветка)'
+        description: 'Коммит основной ветки (пусто — последний). Ветки — в превью'
         required: false
         default: ''
       bootstrap:
@@ -71,10 +71,6 @@ on:
         description: 'Для сброса — напишите «да»'
         required: false
         default: ''
-      prod_keys:
-        description: 'Перенести с боевой ключи почты и SMS (MAIL_*, TELNYX_*)'
-        type: boolean
-        default: false
 
 concurrency:
   group: staging
@@ -86,59 +82,93 @@ permissions:
   deployments: write
 
 jobs:
+  # Запущено с другой ветки — понятная остановка: ключ выкладки есть только
+  # у основной
+  branch:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Только с основной ветки
+        run: |
+          echo "::error::Запускайте с основной ветки: Run workflow → Use workflow from — main. Ветку до слияния показывает превью (Actions → preview)"
+          exit 1
+
   deploy:
-    # Вручную — всегда. После «CI» — только если она зелёная и проверяла
-    # push в основную ветку, а не ручной запуск
+    # Вручную — с основной ветки. После «CI» — только если она зелёная и
+    # проверяла push в основную ветку, а не ручной запуск
     if: >-
-      vars.STAGING_HOST != '' && (
+      vars.STAGING_HOST != '' && github.ref == 'refs/heads/main' && (
         github.event_name == 'workflow_dispatch' ||
         (github.event.workflow_run.conclusion == 'success' &&
          github.event.workflow_run.event == 'push')
       )
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Ключ SSH — в окружении staging: оно пускает только основную ветку
+    # (Settings → Environments → staging). Одобрения там быть не должно —
+    # выкладка после слияния ждала бы человека. Своей записи «выкладка»
+    # окружение не заводит (deployment: false): запись «кандидат в
+    # релиз» делает последний шаг, с проверенным коммитом
+    environment:
+      name: staging
+      deployment: false
     env:
       HOST: ${{ vars.STAGING_HOST }}
       HOST_KEY: ${{ vars.STAGING_HOST_KEY }}
       SITE_DOMAIN: ${{ vars.STAGING_DOMAIN || 'staging.savdex.uz' }}
       BOOTSTRAP_USER: ${{ vars.STAGING_BOOTSTRAP_USER || 'root' }}
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
-      # Тот коммит, который проверила «CI»; вручную — ветка из поля или
-      # основная ветка
+      # Тот коммит, который проверила «CI»; вручную — коммит из поля или
+      # последний основной ветки
       SHA: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.SHA }}
           # Вся история: «не новее ли уже на тестовом» сравнивает коммиты
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Только основная ветка
+        run: |
+          # На тестовый, как и на боевые, выкладывается только слитое
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Этого коммита нет в основной ветке. На тестовый выкладывается только слитое; ветку до слияния показывает превью (Actions → preview)."
+            exit 1
+          fi
+
       - name: SSH
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Свой ключ тестового — из окружения staging. Пока его не завели,
+          # работает прежний общий: выкладка не останавливается
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY }}
+          KEY_NAME: ${{ secrets.STAGING_SSH_KEY != '' && 'STAGING_SSH_KEY' || 'DEPLOY_SSH_KEY' }}
         run: |
-          if [ -z "$DEPLOY_SSH_KEY" ]; then
-            echo "::error::Нет секрета DEPLOY_SSH_KEY (deploy/README.md)"
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Нет секрета STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
             exit 1
+          fi
+          if [ "$KEY_NAME" != STAGING_SSH_KEY ]; then
+            echo "::warning title=Ключ SSH::Тестовый ещё на общем ключе DEPLOY_SSH_KEY. Заведите свой — секрет STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
           fi
           install -d -m 700 ~/.ssh
           # Ключ, вставленный в секрет из Блокнота, приходит с переносами
           # Windows (\r) или вовсе одной строкой — OpenSSH такой не читает
           # («error in libcrypto»). Собираем заново: заголовок, тело base64
           # по 70 знаков, конец
-          key=$(printf '%s' "$DEPLOY_SSH_KEY" | tr -d '\r')
+          key=$(printf '%s' "$SSH_KEY" | tr -d '\r')
           header=$(printf '%s' "$key" | grep -o -- '-----BEGIN [A-Z ]*-----' | head -1 || true)
           if [ -z "$header" ]; then
-            echo "::error::В секрете DEPLOY_SSH_KEY не закрытый ключ: нет строки «-----BEGIN … PRIVATE KEY-----». Вставьте файл savdex-deploy (без .pub) целиком."
+            echo "::error::В секрете $KEY_NAME не закрытый ключ: нет строки «-----BEGIN … PRIVATE KEY-----». Вставьте файл закрытого ключа (без .pub) целиком."
             exit 1
           fi
           body=$(printf '%s' "$key" | sed -e 's/-----BEGIN [A-Z ]*-----//' -e 's/-----END [A-Z ]*-----//' | tr -d ' \t\n')
           umask 077
           { echo "$header"; printf '%s' "$body" | fold -w 70; echo; echo "${header/BEGIN/END}"; } > ~/.ssh/id_deploy
           if ! ssh-keygen -y -f ~/.ssh/id_deploy > /dev/null; then
-            echo "::error::Ключ в секрете DEPLOY_SSH_KEY не читается — похоже, скопирован не целиком. Вставьте файл savdex-deploy (без .pub) заново, от «-----BEGIN» до «-----END … KEY-----» включительно."
+            echo "::error::Ключ в секрете $KEY_NAME не читается — похоже, скопирован не целиком. Вставьте файл закрытого ключа (без .pub) заново, от «-----BEGIN» до «-----END … KEY-----» включительно."
             exit 1
           fi
           if [ -n "$HOST_KEY" ]; then
@@ -225,51 +255,6 @@ jobs:
             exit 1
           fi
           ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/staging-reset.sh'
-
-      - name: Ключи почты и SMS с боевого
-        if: inputs.prod_keys
-        env:
-          PROD_HOST: ${{ vars.PROD_HOST }}
-          PROD_KNOWN_HOSTS: ${{ vars.PROD_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          # Письма и SMS отсюда пойдут по-настоящему: только когда на
-          # тестовом демо-данные, а не копия боевой базы с людьми
-          if ! ssh -l deploy staging 'test -f /opt/savdex/demo-data'; then
-            echo "::error::На тестовом нет отметки о демо-данных — сначала сброс (галочка «сбросить на демо-данные» и «да»)."
-            exit 1
-          fi
-          if [ -z "$PROD_HOST" ]; then
-            echo "::error::Нет переменной PROD_HOST"
-            exit 1
-          fi
-          if [ -n "$PROD_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$PROD_KNOWN_HOSTS" | tr -d '\r' >> ~/.ssh/known_hosts
-          else
-            ssh-keyscan -t ed25519 "$PROD_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          fi
-          prod() {
-            ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-              -o UpdateHostKeys=no "deploy@$PROD_HOST" "$@"
-          }
-          if ! prod true; then
-            echo "::error::Нет доступа к боевой машине $PROD_HOST по SSH (ключ DEPLOY_SSH_KEY, PROD_KNOWN_HOSTS)."
-            exit 1
-          fi
-          # Значения — только в файле раннера и на тестовом, в журнал не
-          # выводятся; «От кого» у тестового — свой, с пометкой
-          umask 077
-          prod "grep -E '^(MAIL|TELNYX)_[A-Z_]+=' /opt/savdex/env/app.env || true" \
-            | grep -v -E '^MAIL_(FROM_NAME|LOG_PATH)=' > "$RUNNER_TEMP/keys.env" || true
-          if ! grep -q '^TELNYX_API_KEY=' "$RUNNER_TEMP/keys.env" || ! grep -q '^MAIL_PASSWORD=' "$RUNNER_TEMP/keys.env"; then
-            rm -f "$RUNNER_TEMP/keys.env"
-            echo "::error::На боевой машине нет MAIL_PASSWORD или TELNYX_API_KEY в настройках."
-            exit 1
-          fi
-          echo "MAIL_FROM_NAME='SAVDEX (тест)'" >> "$RUNNER_TEMP/keys.env"
-          ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/env-merge.sh' < "$RUNNER_TEMP/keys.env"
-          rm -f "$RUNNER_TEMP/keys.env"
-          ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/staging-restart.sh'
 
       - name: Проверка снаружи
         if: steps.fresh.outputs.skip != 'true'

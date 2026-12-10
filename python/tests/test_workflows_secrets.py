@@ -68,3 +68,55 @@ def test_тревоги_pr_без_секретов():
             условие = задача.split("\n    runs-on:", 1)[0]
             assert "github.event_name != 'pull_request'" in условие, название
             assert MAIN in условие, название
+
+
+# ── Тестовый и превью — отдельно от боевых машин ────────────────────
+
+
+@pytest.mark.parametrize("имя", ["staging.yml", "preview.yml"])
+def test_с_тестового_на_боевые_не_ходят(имя):
+    assert "PROD_" not in _текст(имя)
+
+
+@pytest.mark.parametrize(("имя", "задача"), [("staging.yml", "deploy"), ("preview.yml", "preview")])
+def test_ключ_тестового_в_своём_окружении_с_основной_ветки(имя, задача):
+    задачи = _задачи(_текст(имя))
+    текст = задачи[задача]
+
+    assert _окружение(текст) == "staging"
+    # Иначе GitHub сам записал бы «выкладку» staging с чужим коммитом, а по
+    # последней такой записи prod.yml выбирает кандидата
+    assert "    environment:\n      name: staging\n      deployment: false\n" in текст
+    assert f"github.ref == '{MAIN}'" in текст.split("\n    runs-on:", 1)[0]
+    # Прежний общий ключ — только пока своего нет
+    assert "secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY" in текст
+    # Остальным задачам ключ не нужен
+    for название, другая in задачи.items():
+        assert название == задача or "secrets." not in другая
+
+
+def test_тестовый_выкладывает_только_слитое():
+    текст = _задачи(_текст("staging.yml"))["deploy"]
+
+    assert 0 < текст.index("merge-base --is-ancestor HEAD origin/main") < текст.index("SSH_KEY:")
+
+
+# ── Владельцы выкладки (CODEOWNERS) ─────────────────────────────────
+
+
+def test_у_выкладки_и_кода_владельца_базы_есть_владельцы():
+    корень = WORKFLOWS.parents[1]
+    строки = (корень / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+    владельцы = {s.split()[0]: set(s.split()[1:]) for s in строки if s and s[0] != "#"}
+
+    for путь, кто in владельцы.items():
+        assert (корень / путь.lstrip("/")).exists(), f"{путь} — опечатка: такого файла нет"
+        assert кто == {"@Tem4ik69", "@nsayfullaev2007-dev"}, путь
+
+    assert {"/.github/workflows/", "/deploy/", "/docker/", "/Dockerfile"} <= set(владельцы)
+    # Команды, которые скрипт запуска выполняет владельцем базы
+    запуск = (корень / "docker/render-entrypoint.sh").read_text(encoding="utf-8")
+    команды = set(re.findall(r"\bpy_owner ([a-z_]+)", запуск))
+    assert команды
+    for команда in команды:
+        assert f"/python/savdex/management/commands/{команда}.py" in владельцы, команда

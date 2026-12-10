@@ -23,7 +23,7 @@ name: savdex-staging
 
 services:
   caddy:
-    image: caddy:2
+    image: caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
     ports:
       - "80:80"
@@ -74,7 +74,7 @@ services:
     stop_grace_period: 40s
 
   db:
-    image: postgres:18
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     restart: unless-stopped
     environment:
       POSTGRES_DB: savdex

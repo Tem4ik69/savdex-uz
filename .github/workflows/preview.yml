@@ -1,6 +1,7 @@
 # Превью ветки на preview.savdex.uz (deploy/README.md, «Превью веток»):
 # посмотреть ветку до слияния, не трогая тестовый. Только вручную:
-# Actions → preview → Run workflow, имя ветки — в поле «ref».
+# Actions → preview → Run workflow с основной ветки, имя ветки превью — в
+# поле «ref».
 #
 # Превью живёт на машине тестового сервера, но отдельно от него: свои
 # контейнеры и своя база с демо-данными (deploy/staging/preview.yml), тот
@@ -15,7 +16,8 @@
 # машине (deploy/server/preview.sh).
 #
 # Нужна DNS-запись: preview.savdex.uz → IP тестового сервера (A-запись
-# «preview» у Ahost). Секреты и переменные — те же, что у staging.yml;
+# «preview» у Ahost). Секреты и переменные — те же, что у staging.yml (ключ
+# SSH — в окружении staging, оно пускает только основную ветку);
 # vars.PREVIEW_DOMAIN — другой адрес превью, по умолчанию preview.savdex.uz.
 #
 # Удачное превью — запись выкладки в GitHub (Environments → preview): на
@@ -48,10 +50,30 @@ permissions:
   deployments: write
 
 jobs:
+  # Запущено с другой ветки — понятная остановка: ключ выкладки есть только
+  # у основной
+  branch:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Только с основной ветки
+        run: |
+          echo "::error::Запускайте с основной ветки: Run workflow → Use workflow from — main. Ветку для превью впишите в поле «ref»"
+          exit 1
+
   preview:
-    if: vars.STAGING_HOST != ''
+    if: vars.STAGING_HOST != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Ключ SSH — в окружении staging: оно пускает только основную ветку
+    # (Settings → Environments → staging). Одобрения там быть не должно —
+    # выкладка после слияния ждала бы человека. Своей записи «выкладка»
+    # окружение не заводит (deployment: false): запись превью
+    # делает последний шаг
+    environment:
+      name: staging
+      deployment: false
     env:
       HOST: ${{ vars.STAGING_HOST }}
       HOST_KEY: ${{ vars.STAGING_HOST_KEY }}
@@ -60,7 +82,7 @@ jobs:
       REF: ${{ inputs.ref }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Все ветки — чтобы найти ветку из поля «ref»
           fetch-depth: 0
@@ -96,26 +118,32 @@ jobs:
 
       - name: SSH
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Свой ключ тестового — из окружения staging. Пока его не завели,
+          # работает прежний общий: выкладка не останавливается
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY }}
+          KEY_NAME: ${{ secrets.STAGING_SSH_KEY != '' && 'STAGING_SSH_KEY' || 'DEPLOY_SSH_KEY' }}
         run: |
-          if [ -z "$DEPLOY_SSH_KEY" ]; then
-            echo "::error::Нет секрета DEPLOY_SSH_KEY (deploy/README.md)"
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Нет секрета STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
             exit 1
+          fi
+          if [ "$KEY_NAME" != STAGING_SSH_KEY ]; then
+            echo "::warning title=Ключ SSH::Тестовый ещё на общем ключе DEPLOY_SSH_KEY. Заведите свой — секрет STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
           fi
           install -d -m 700 ~/.ssh
           # Как в staging.yml: ключ из секрета собирается заново — заголовок,
           # тело base64 по 70 знаков, конец (переносы Windows, одна строка)
-          key=$(printf '%s' "$DEPLOY_SSH_KEY" | tr -d '\r')
+          key=$(printf '%s' "$SSH_KEY" | tr -d '\r')
           header=$(printf '%s' "$key" | grep -o -- '-----BEGIN [A-Z ]*-----' | head -1 || true)
           if [ -z "$header" ]; then
-            echo "::error::В секрете DEPLOY_SSH_KEY не закрытый ключ: нет строки «-----BEGIN … PRIVATE KEY-----»."
+            echo "::error::В секрете $KEY_NAME не закрытый ключ: нет строки «-----BEGIN … PRIVATE KEY-----»."
             exit 1
           fi
           body=$(printf '%s' "$key" | sed -e 's/-----BEGIN [A-Z ]*-----//' -e 's/-----END [A-Z ]*-----//' | tr -d ' \t\n')
           umask 077
           { echo "$header"; printf '%s' "$body" | fold -w 70; echo; echo "${header/BEGIN/END}"; } > ~/.ssh/id_deploy
           if ! ssh-keygen -y -f ~/.ssh/id_deploy > /dev/null; then
-            echo "::error::Ключ в секрете DEPLOY_SSH_KEY не читается — вставьте файл savdex-deploy (без .pub) заново."
+            echo "::error::Ключ в секрете $KEY_NAME не читается — вставьте файл закрытого ключа (без .pub) заново."
             exit 1
           fi
           if [ -z "$HOST_KEY" ]; then

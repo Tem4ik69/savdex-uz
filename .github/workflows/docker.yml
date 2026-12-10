@@ -20,7 +20,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
           POSTGRES_USER: savdex
           POSTGRES_PASSWORD: savdex
@@ -33,12 +33,12 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Сборка образа
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
@@ -61,6 +61,15 @@ jobs:
             test ! -e /var/www/html/vendor
             test -s /var/www/html/public/build/manifest.json
             test -s /var/www/html/resources/legal/documents.json
+            # Сайт (www-data) код и готовые файлы только читает; пишет — в storage/
+            writable=$(find /var/www/html ! -path "/var/www/html/storage*" ! -type l \( -user www-data -o -perm -002 \) -printf "%M %u %p\n")
+            hidden=$(runuser -u www-data -- find /var/www/html/public /var/www/html/resources ! -readable -printf "%M %u %p\n")
+            if [ -n "$writable$hidden" ]; then
+              echo "::error::Права файлов в образе: www-data может изменить или не может прочитать"
+              head -n 20 <<< "$writable"
+              head -n 20 <<< "$hidden"
+              exit 1
+            fi
             apache2ctl -M 2>/dev/null | grep -q proxy_http_module
             apache2ctl -M 2>/dev/null | grep -q mpm_event_module
           ' 
@@ -256,8 +265,8 @@ jobs:
             -e CACHE_STORE=file -e SAVDEX_CACHE_DIR=/var/data/storage/cache
             -e SAVDEX_FORCE_HTTPS=false
             -v savdex-ci-shared:/var/data/storage)
-          # Пароль владельца (DB_URL) — только migrate и админке: на боевом
-          # у машины сайта его нет (web-db.env, prod-db.sh), и сайт должен
+          # Пароль владельца (DB_URL) — только разовому migrate: ни сайт, ни
+          # админка на боевом его не получают (prod-app.sh) и должны
           # подниматься без него
           owner=(-e DB_URL="$db")
 
@@ -270,7 +279,7 @@ jobs:
           docker run -d --name web -p 18081:18081 "${common[@]}" \
             -e PORT=18081 -e APP_URL=http://127.0.0.1:18081 \
             -e SAVDEX_MIGRATE=0 -e PYTHON_ADMIN_WORKERS=0 savdex:ci
-          docker run -d --name admin -p 18082:18082 "${common[@]}" "${owner[@]}" \
+          docker run -d --name admin -p 18082:18082 "${common[@]}" \
             -e PORT=18082 -e APP_URL=http://127.0.0.1:18082 \
             -e SAVDEX_MIGRATE=0 -e SAVDEX_BACKGROUND=0 \
             -e PYTHON_WORKERS=1 -e PYTHON_THREADS=2 -e PYTHON_ADMIN_WORKERS=2 savdex:ci
@@ -328,6 +337,11 @@ jobs:
       # перезапуске Caddy сайт бы не поднялся
       - name: Caddy — настройки выкладки
         run: deploy/server/caddy-check.sh
+
+      # Настройки контейнеров боевых машин — как их сольёт Docker Compose:
+      # адрес владельца базы — только у разового migrate, число прокси — своё
+      - name: Compose — настройки выкладки
+        run: bash deploy/server/compose-check.sh
 
       - name: Журнал контейнера
         if: always()

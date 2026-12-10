@@ -21,8 +21,8 @@
 set -euo pipefail
 
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
-CADDY_IMAGE=${CADDY_IMAGE:-caddy:2}
-APP_IMAGE=${APP_IMAGE:-python:3.12-alpine}
+CADDY_IMAGE=${CADDY_IMAGE:-caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41}
+APP_IMAGE=${APP_IMAGE:-python:3.12.16-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612}
 # Порт внутри сети контейнеров — машине он не нужен
 PORT=18080
 WORK=$(mktemp -d)

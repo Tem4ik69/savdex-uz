@@ -50,13 +50,13 @@ jobs:
       S3_ENDPOINT: ${{ vars.S3_ENDPOINT }}
       # pg_dump новее сервера снимает копию с любой версии PostgreSQL
       # не старше себя — Render может поднять версию базы без нас
-      PG_IMAGE: postgres:18
+      PG_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 
     # Пустая база для проверки: копия, которая не восстанавливается, —
     # не копия
     services:
       check:
-        image: postgres:18
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: check
           POSTGRES_DB: restore_check

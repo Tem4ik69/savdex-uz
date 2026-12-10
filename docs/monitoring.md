@@ -48,14 +48,14 @@
    - проверка `savdex-restore-check`: Period — 1 day, Grace — 3 hours
      (проверка восстановления — в 05:10 по Ташкенту);
    - их Ping URL (`https://hc-ping.com/…`) — в GitHub → Settings →
-     Secrets and variables → Actions, секретами **`HC_PING_DB`**,
+     Environments → `production`, секретами **`HC_PING_DB`**,
      **`HC_PING_FILES`** и **`HC_PING_RESTORE`**. Адреса секретные: кто
      их знает, может слать сигналы вместо нас.
    - проверка `savdex-market-reconcile` (ночная сверка оплат и кассы маркетплейса,
      [docs/marketplace.md](marketplace.md#оплата--этап-2)): Period — 1 day,
      Grace — 2 hours (сверка — в 02:40 UTC, 07:40 по Ташкенту). Её Ping URL
-     — секретом GitHub **`MARKET_HC_PING_PAYMENTS`**, так же как
-     `HC_PING_*`: релиз (prod.yml, шаг «Админка и схема базы») пишет его
+     — секретом **`MARKET_HC_PING_PAYMENTS`** там же, в окружении
+     `production`, как `HC_PING_*`: релиз (prod.yml, шаг «Админка и схема базы») пишет его
      через stdin в `/opt/savdex/env/signals.env` на машине админки, compose
      передаёт контейнеру (`deploy/prod/app/compose.yml`). Секрета нет — файл
      пустой, сигнала нет. Значение релиз сначала сверяет: только
@@ -108,8 +108,8 @@
 **Что нужно один раз** — в Grafana Cloud (регион EU Germany):
 Connections → Hosted Prometheus metrics → «From my local Prometheus
 server» → «Use an API token»: имя `savdex-alloy`. Из показанных
-настроек `remote_write` — в GitHub → Settings → Secrets and variables
-→ Actions:
+настроек `remote_write` — в GitHub: переменные — Settings → Secrets and
+variables → Actions, секрет — Settings → Environments → `production`:
 
 | Значение | Куда |
 |---|---|

@@ -7,7 +7,8 @@
 #       prod-app.sh <версия> [--migrate] [--password-stdin]
 #
 # --migrate (машина админки) — до перезапуска разовый запуск migrate:
-#   схема, справочники, администратор. Сайт и админка сами схему не
+#   схема, справочники, администратор — владельцем базы; больше нигде его
+#   адреса (DB_URL) нет. Сайт и админка сами схему не
 #   трогают (SAVDEX_MIGRATE=0), поэтому изменения базы должны быть
 #   совместимы с предыдущей версией кода: какое-то время она работает
 #   на машине сайта с новой схемой.
@@ -71,7 +72,7 @@ if [ "$ROLE" = web ]; then
         echo "ОШИБКА: --migrate — только на машине админки: у машины сайта нет пароля владельца базы." >&2
         exit 1
     fi
-    # Адрес владельца бывает под тремя именами (settings.py, render-env.py)
+    # Адрес владельца бывает под тремя именами (settings.py)
     for file in db.env app.env; do
         if grep -q -E '^(DB_URL|DATABASE_URL|TARGET_DB_URL)=' "$ENV_DIR/$file"; then
             echo "ОШИБКА: в $ENV_DIR/$file на машине сайта — адрес базы с паролем владельца (DB_URL, DATABASE_URL или TARGET_DB_URL). Сайту — только web-db.env с машины базы (prod.yml)." >&2
@@ -79,6 +80,23 @@ if [ "$ROLE" = web ]; then
         fi
     done
 fi
+
+# Машина админки: адрес владельца базы (DB_URL) — отдельным файлом, только
+# разовому запуску migrate (compose.migrate.yml). Самой админке и фоновым
+# задачам он не нужен: схему они не трогают (SAVDEX_MIGRATE=0) и работают
+# ролью Django. db.env приходит с машины базы с обоими адресами при каждом
+# релизе (prod.yml) и здесь делится
+if [ "$ROLE" = admin ]; then
+    if grep -q '^DB_URL=' "$ENV_DIR/db.env"; then
+        grep '^DB_URL=' "$ENV_DIR/db.env" > "$ENV_DIR/owner.env"
+        sed -i '/^DB_URL=/d' "$ENV_DIR/db.env"
+    fi
+    if [ "$migrate" = 1 ] && [ ! -s "$ENV_DIR/owner.env" ]; then
+        echo "ОШИБКА: нет адреса владельца базы (DB_URL) — схему менять нечем. Его присылает prod.yml с машины базы." >&2
+        exit 1
+    fi
+fi
+
 if ! docker image inspect "savdex:$TAG" > /dev/null 2>&1; then
     echo "ОШИБКА: на машине нет образа savdex:$TAG — его присылает prod-build.sh с машины админки." >&2
     exit 1
@@ -109,9 +127,15 @@ fi
     # тоже. Кэш в базе не годится: с ним выключены ограничения частоты
     echo "CACHE_STORE=file"
     echo "SAVDEX_CACHE_DIR=/var/data/storage/cache"
-    # Адрес посетителя (savdex/audit.py) — из X-Forwarded-For, который
-    # Caddy пишет сам. Заголовки края сети (CF-Connecting-IP) — у Render,
-    # где перед ним Cloudflare; здесь Cloudflare нет — не читать
+    # Адрес посетителя (savdex/audit.py) — из X-Forwarded-For. Присланный
+    # посетителем Caddy отбрасывает и пишет свой, с его адресом; Apache в
+    # контейнере дописывает справа того, от кого пришёл запрос, — сам Caddy.
+    # До Django доходит «посетитель, Caddy»: своих прокси справа — два. У
+    # Render цепочка другая и число другое: перекрывает и то, что приехало
+    # оттуда в app.env. Добавится прокси перед Caddy — поправить здесь
+    echo "SAVDEX_PROXY_HOPS=2"
+    # Заголовки края сети (CF-Connecting-IP) — у Render, где перед ним
+    # Cloudflare; здесь Cloudflare нет — не читать
     echo "SAVDEX_CLIENT_IP_HEADERS="
     if [ "$ROLE" = web ]; then
         # Только посетители: фоновые задачи — на машине админки, адреса
@@ -147,7 +171,7 @@ if [ "$ROLE" = web ]; then
     fi
     exec </dev/null
     if [ -n "$password" ]; then
-        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2 caddy hash-password)
+        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41 caddy hash-password)
         printf 'basic_auth {\n\t%s %s\n}\n' "$AUTH_USER" "$hash" > "$ENV_DIR/auth.caddy"
         echo "── Сайт закрыт паролем (логин $AUTH_USER)"
     else
@@ -239,6 +263,13 @@ compose() {
         -f "$SRC/deploy/prod/app/$overlay" --env-file "$ENV_DIR/compose.env" "${@:2}"
 }
 
+# То же с адресом владельца базы — только для разового migrate
+compose_owner() {
+    SAVDEX_TAG="$1" docker compose -f "$SRC/deploy/prod/app/compose.yml" \
+        -f "$SRC/deploy/prod/app/$overlay" -f "$SRC/deploy/prod/app/compose.migrate.yml" \
+        --env-file "$ENV_DIR/compose.env" "${@:2}"
+}
+
 wait_healthy() {
     local container status
     container=$(compose "$1" ps -q app)
@@ -255,9 +286,11 @@ wait_healthy() {
 
 # Журнал Actions публичный: из строк журнала убираются пароли в адресах
 # (postgresql://user:pass@), значения ключей и токенов, длинные секреты,
-# почты и телефоны (база может быть копией боевой)
+# почты и телефоны (база может быть копией боевой), строка «Пароль» из
+# manage.py admin
 redact() {
     sed -E \
+        -e 's/(\|[[:space:]]*Пароль[[:space:]]*\|[[:space:]]*)[^|]*[^|[:space:]]/\1[скрыто]/g' \
         -e 's#(://)[^/@[:space:]]+@#\1[скрыто]@#g' \
         -e 's/(Bearer|Basic)[[:space:]]+[[:alnum:]._~+\/=-]+/\1 [скрыто]/g' \
         -e 's/((key|token|secret|passw[a-z]*|pwd|auth[a-z]*|signature|dsn)[[:alnum:]_-]*[\x22\x27]?[[:space:]]*[:=][[:space:]]*[\x22\x27]?)[^[:space:]\x22\x27,;&]+/\1[скрыто]/Ig' \
@@ -271,7 +304,7 @@ previous=$(cat "$APP_HOME/current-tag" 2>/dev/null || true)
 
 if [ "$migrate" = 1 ]; then
     echo "── Схема базы: savdex:$TAG migrate"
-    if ! compose "$TAG" run --rm --no-deps -T app migrate 2>&1 | redact; then
+    if ! compose_owner "$TAG" run --rm --no-deps -T app migrate 2>&1 | redact; then
         echo "ОШИБКА: миграция не прошла — версия не выкладывается." >&2
         exit 1
     fi
@@ -303,3 +336,5 @@ docker image ls savdex --format '{{.Tag}}' \
     | grep -v -x -e "$TAG" -e "${previous:-$TAG}" \
     | tail -n +"$((KEEP_IMAGES - 1))" \
     | xargs -r -I{} docker image rm "savdex:{}" >/dev/null 2>&1 || true
+# Образ того же коммита, собранный раньше, остаётся без имени — его тоже
+docker image prune -f > /dev/null 2>&1 || true

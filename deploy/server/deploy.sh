@@ -46,6 +46,7 @@ secret() { openssl rand -hex 24; }
 # почты и телефоны (база может быть копией боевой)
 redact() {
     sed -E \
+        -e 's/(\|[[:space:]]*Пароль[[:space:]]*\|[[:space:]]*)[^|]*[^|[:space:]]/\1[скрыто]/g' \
         -e 's#(://)[^/@[:space:]]+@#\1[скрыто]@#g' \
         -e 's/(Bearer|Basic)[[:space:]]+[[:alnum:]._~+\/=-]+/\1 [скрыто]/g' \
         -e 's/((key|token|secret|passw[a-z]*|pwd|auth[a-z]*|signature|dsn)[[:alnum:]_-]*[\x22\x27]?[[:space:]]*[:=][[:space:]]*[\x22\x27]?)[^[:space:]\x22\x27,;&]+/\1[скрыто]/Ig' \
@@ -100,7 +101,7 @@ if [ "${1:-}" = "--password-stdin" ]; then
     # Остальным командам ввод не нужен — и случайно не достанется
     exec </dev/null
     if [ -n "$password" ]; then
-        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2 caddy hash-password)
+        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41 caddy hash-password)
         printf 'basic_auth {\n\t%s %s\n}\n' "$AUTH_USER" "$hash" > "$ENV_DIR/auth.caddy"
     fi
     unset password

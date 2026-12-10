@@ -1,0 +1,9 @@
+# Машина админки, только разовый запуск migrate (см. compose.yml): ещё и
+# адрес владельца базы — им меняется схема. В постоянно работающих
+# контейнерах его нет: сайту и админке хватает роли Django. Файл
+# owner.env пишет deploy/server/prod-app.sh.
+
+services:
+  app:
+    env_file:
+      - ${SAVDEX_HOME:-/opt/savdex}/env/owner.env
