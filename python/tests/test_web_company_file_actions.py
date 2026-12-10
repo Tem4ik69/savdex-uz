@@ -305,6 +305,41 @@ def test_загрузка(сайт, поля, файл, ждём, admin):
     )
 
 
+@pytest.mark.parametrize(
+    ("файлов", "размер", "принят"),
+    [(199, 1, True), (200, 1, False), (1, 1024**3, False), (1, 1024**3 - 10_000, True)],
+)
+def test_предел_файлов_компании(сайт, файлов, размер, принят):
+    """Файлов у компании — до 200 и до 1 ГБ вместе; чужие не в счёт."""
+
+    def подготовить() -> None:
+        сброс()()
+        sql("delete from company_documents")
+        sql(
+            "insert into company_documents (company_id, type, title, file_path, file_size, "
+            "is_public, moderation_status, created_at, updated_at) select c.id, 'other', 'Ф', "
+            "'нет', %s, true, 'approved', now(), now() from companies c, "
+            "generate_series(1, case c.slug when 'mine' then %s else 300 end)",
+            [размер // файлов, файлов],
+        )
+
+    тело, тип = multipart({"type": "catalog", "title": "Новый", "file": ФАЙЛЫ["pdf"]})
+    итог = отправить(
+        сайт,
+        "/cabinet/company/files",
+        подготовить,
+        снимок,
+        uid=владелец(),
+        body=тело,
+        content_type=тип,
+        headers=inertia(),
+    )
+
+    assert bool(sql("select 1 from company_documents where title = 'Новый'")) is принят
+    ошибки = _ошибки(итог).get("file", [])
+    assert ошибки == [] if принят else "200" in ошибки[0] and "1 ГБ" in ошибки[0]
+
+
 def test_без_компании(сайт):
     тело, тип = multipart({"type": "license", "title": "Лицензия", "file": ФАЙЛЫ["pdf"]})
     итог = отправить(

@@ -42,6 +42,11 @@ MATERIAL_TYPES = ("presentation", "price_list", "catalog", "other")
 ALLOWED_MIMES = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "zip")
 MAX_SIZE_KB = 20480
 
+#: Файлов у одной компании — документы и материалы вместе: сколько и какого
+#: общего объёма. С запасом: у обычной компании их до пары десятков
+MAX_FILES = 200
+MAX_TOTAL_GB = 1
+
 CASTS = {"is_public": "bool", "file_size": "int"}
 
 
@@ -58,6 +63,17 @@ def _owned(ctx: Context, document_id: int) -> dict[str, Any] | None:
     )
 
     return rows[0] if rows else None
+
+
+def _over_limit(company_id: int, size: int) -> bool:
+    """С новым файлом у компании больше MAX_FILES файлов или MAX_TOTAL_GB."""
+    [row] = _rows(
+        "select count(*) as n, coalesce(sum(file_size), 0) as bytes from company_documents "
+        "where company_id = %s",
+        [company_id],
+    )
+
+    return bool(row["n"] >= MAX_FILES or row["bytes"] + size > MAX_TOTAL_GB * 1024**3)
 
 
 def _date_attribute(value: Any) -> str | None:  # noqa: ANN401
@@ -112,6 +128,13 @@ def store(request: HttpRequest) -> HttpResponse:
     valid = validated(data, rules)
     upload = data["file"]
     assert isinstance(upload, UploadedFile)
+
+    if _over_limit(company["id"], upload.size or 0):
+        return invalid(
+            ctx,
+            {"file": [ctx.t("messages.file.too_many", count=MAX_FILES, size=MAX_TOTAL_GB)]},
+        )
+
     content = upload.read()
     extension = filetype.guess_extension(content)
     path = f"companies/{company['id']}/documents/{_random(40)}" + (
