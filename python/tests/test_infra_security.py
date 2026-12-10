@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from .pg_admin import КОРЕНЬ
 
@@ -136,3 +139,36 @@ def test_готовые_файлы_сайт_только_читает():
 
     assert "--chown" not in dockerfile
     assert [s.split()[-1] for s in dockerfile.splitlines() if "chown -R" in s] == ["storage"]
+
+
+# ── Куки тестового и превью — только своих адресов ──────────────────
+
+
+def _правило_кук(файл: str) -> str:
+    [правило] = re.findall(
+        r'header_down Set-Cookie "(.+?)" ";"', (КОРЕНЬ / файл).read_text(encoding="utf-8")
+    )
+
+    return правило
+
+
+@pytest.mark.parametrize("файл", ["deploy/staging/Caddyfile", "deploy/server/preview.sh"])
+def test_кука_тестового_не_на_весь_домен(файл):
+    def после(кука: str) -> list[str]:
+        итог = re.sub(_правило_кук(файл), ";", кука)
+        return [часть.strip().lower() for часть in итог.split(";") if часть.strip()]
+
+    for домен in (
+        "Domain=.savdex.uz",
+        "domain=savdex.uz",
+        "Domain = .savdex.uz",
+        "DOMAIN\t=\tsavdex.uz ",
+        "Domain=.savdex.uz; Domain=.savdex.uz",
+        "Domain=.savdex.uz;; Domain = savdex.uz",
+    ):
+        assert после(f"a=b; {домен}; Path=/") == ["a=b", "path=/"], домен
+        assert после(f"a=b; Path=/;{домен}") == ["a=b", "path=/"], домен
+
+    # Общий вход тестового и его маркетплейса остаётся
+    своя = "a=b; Domain=.staging.savdex.uz; Path=/"
+    assert re.sub(_правило_кук(файл), ";", своя) == своя

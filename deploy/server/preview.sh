@@ -313,7 +313,7 @@ $DOMAIN {
 	# Domain вычёркивается. Совсем закроет отдельный домен тестового
 	reverse_proxy preview-app:10000 {
 		header_up Cookie "(?:^|;\s*)savdex-production-session=[^;]*" ""
-		header_down Set-Cookie "(?i);\s*domain=\.?savdex\.uz(?:;|$)" ";"
+		header_down Set-Cookie "(?i)(?:;\s*domain\s*=\s*\.?savdex\.uz\s*)+(?:;|$)" ";"
 	}
 
 	log {
