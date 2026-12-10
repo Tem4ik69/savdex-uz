@@ -16,6 +16,7 @@ Filament (удаление в два шага — tests/test_users_admin.py).
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Any
 
@@ -322,6 +323,18 @@ def test_смена_телефона_снимает_подтверждение(�
     assert sql(
         "select coalesce(phone, ''), phone_verified_at is not null from users where id = %s", [pk]
     ) == [(номер, подтверждён)]
+
+
+def test_почта_в_вопросе_кнопки_экранирована(люди):
+    """Почта внутри confirm('…') — строкой JavaScript: апостроф её не закрывает."""
+    pk = _клиент(email="client-o'neil@example.com")
+
+    _, страница = django(люди["superadmin"], ("get", f"{LIST}{pk}/change/", None))
+
+    вопросы = [html.unescape(x) for x in re.findall(r'onclick="([^"]*)"', страница["body"])]
+    с_почтой = [x for x in вопросы if "neil@" in x]
+    assert len(с_почтой) == 2
+    assert all(r"client\u002Do\u0027neil@example.com" in x for x in с_почтой)
 
 
 def test_поддержка_смотрит_выгрузка_по_праву(люди):
