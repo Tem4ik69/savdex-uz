@@ -58,13 +58,15 @@ RUN mkdir -p storage/app/public storage/app/private storage/framework/cache/data
 # Без пакетов разработки (pytest, mypy): на сервере они не нужны.
 # Окружение — python/.venv; владелец root, www-data только читает
 # и запускает. Байт-код собран заранее: писать его в read-only venv
-# при каждом запуске некому. Стили и скрипты админки Django собираются
+# при каждом запуске некому. Служебный .venv/.lock (uv оставляет его
+# открытым на запись всем) при работе не нужен. Стили и скрипты админки Django собираются
 # в python/staticfiles — их отдаёт сам Django (whitenoise) по /py/static/.
 COPY python ./python
 COPY --from=ghcr.io/astral-sh/uv:0.8.17@sha256:e4644cb5bd56fdc2c5ea3ee0525d9d21eed1603bccd6a21f887a938be7e85be1 /uv /usr/local/bin/uv
 RUN cd python \
     && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --no-cache --compile-bytecode \
         --python /usr/bin/python3 \
+    && rm -f .venv/.lock \
     && .venv/bin/python -c "import django, openpyxl, psycopg, httpx, bcrypt, whitenoise, PIL, cryptography, gunicorn" \
     && .venv/bin/python manage.py collectstatic --noinput --verbosity 0
 
