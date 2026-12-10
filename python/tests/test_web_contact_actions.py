@@ -270,6 +270,25 @@ def test_выгрузка_только_публичных_контактов_в�
         sql("update company_contacts set is_public = true where company_id = %s", [t])
 
 
+def test_выгрузка_без_контактов_закрытых_жалобой(сайт):
+    """Жалобу приняли — строка в выгрузке остаётся, контактов в ней нет."""
+    [(t,)] = sql("select id from companies where slug = 'target'")
+    завести(SID, {"_token": ТОКЕН, laravel_session.LOGIN_KEY: покупатель()})
+    sql(
+        "update contact_unlocks set complaint_status = 'accepted' where target_company_id = %s", [t]
+    )
+
+    try:
+        д = открыть(сайт, "/cabinet/contacts/export", {СЕССИЯ: кука(СЕССИЯ, SID)})
+    finally:
+        sql("update contact_unlocks set complaint_status = null where target_company_id = %s", [t])
+
+    строка = str(д["body"].splitlines()[-1])
+
+    assert строка.startswith('"ООО «Цемент; Трейд»";;;')
+    assert "111-22-33" not in строка and "sale@cement.uz" not in строка
+
+
 @pytest.mark.parametrize(
     ("значение", "в_файле"),
     [

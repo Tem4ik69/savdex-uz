@@ -969,6 +969,22 @@ def test_мои_контакты_заблокированной_компании
     assert c["phones"] == [] and c["emails"] == []
 
 
+def test_мои_контакты_закрытые_жалобой(сайт):
+    """Жалобу приняли — запись остаётся в списке для истории, но без контактов."""
+    _раскрытия()
+    sql(
+        "update contact_unlocks set complaint_status = 'accepted', refunded = true "
+        "where target_company_id = (select id from companies where name = 'Поставщик 1')"
+    )
+
+    _, стр = зайти(сайт, "/cabinet/contacts?status=deal", владелец(сайт))
+
+    [c] = стр["props"]["contacts"]
+    assert c["company"]["name"] == "Поставщик 1"
+    assert c["phones"] == [] and c["emails"] == []
+    assert c["complaint_status"] == "accepted" and c["refunded"] is True
+
+
 def test_мои_контакты_статусы_на_языке_страницы(сайт):
     _раскрытия()
     _, стр = зайти(сайт, "/en/cabinet/contacts", владелец(сайт))

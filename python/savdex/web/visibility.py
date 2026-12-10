@@ -70,3 +70,20 @@ def company_visible(company: dict[str, Any] | None) -> bool:
         and company.get("status") == ACTIVE
         and company.get("deleted_at") is None
     )
+
+
+def unlock_open_sql(alias: str = "") -> str:
+    """
+    Условие where «раскрытие контакта действует». Принятая жалоба
+    (complaint_status = 'accepted') возвращает списанное и закрывает
+    контакт: строка остаётся для истории, но контакты по ней не видны
+    (решение Тимура, 10.12). Открыть снова — новым раскрытием.
+    """
+    column = f"{alias}.complaint_status" if alias else "complaint_status"
+
+    return f"({column} is distinct from 'accepted')"
+
+
+def unlock_open(unlock: dict[str, Any]) -> bool:
+    """То же для строки contact_unlocks, уже прочитанной из базы."""
+    return unlock.get("complaint_status") != "accepted"
