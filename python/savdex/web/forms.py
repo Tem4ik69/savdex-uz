@@ -26,6 +26,7 @@ from dataclasses import replace
 from typing import Any
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from savdex import laravel_session
 from savdex.web import locales, phpquery, session
@@ -206,6 +207,24 @@ def _same_origin(request: HttpRequest) -> bool:
     origin = (request.headers.get("Origin") or "").strip().rstrip("/").lower()
 
     return origin != "" and origin == _root_from_headers(request).lower()
+
+
+def from_other_site(request: HttpRequest) -> bool:
+    """
+    GET пришёл с другого сайта (Sec-Fetch-Site, а у старого браузера —
+    Referer): такой переход ничего записывать не должен. Адрес, набранный
+    руками или из закладки, — свой.
+    """
+    site = request.headers.get("Sec-Fetch-Site")
+
+    if site is not None:
+        return site not in ("same-origin", "none")
+
+    referer = request.headers.get("Referer", "")
+
+    return referer != "" and not url_has_allowed_host_and_scheme(
+        referer, allowed_hosts={request.get_host()}
+    )
 
 
 def _csrf_ok(request: HttpRequest, store: session.Store) -> bool:

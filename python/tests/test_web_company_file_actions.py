@@ -5,7 +5,7 @@
 сегодняшней; документы ждут модератора, материалы — нет), показ на
 визитке, удаление с файлом. Чужой файл — 404, без компании — отказ.
 
-Нужен PostgreSQL (SAVDEX_PARITY_PG_URL); общая часть — в web_site.py.
+Нужен PostgreSQL (SAVDEX_PARITY_АДРЕС); общая часть — в web_site.py.
 """
 
 from __future__ import annotations
@@ -14,15 +14,18 @@ import base64
 import io
 import json
 import shutil
+import threading
+import time
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from .factories import компания
-from .pg_admin import КОРЕНЬ, sql, нужна_база, свежая_база
+from .pg_admin import АДРЕС, КОРЕНЬ, sql, нужна_база, свежая_база
 from .test_web_company_profile_actions import картинка
 from .test_web_forms import inertia, отправить, учётка
 from .web_site import адрес
@@ -303,6 +306,92 @@ def test_загрузка(сайт, поля, файл, ждём, admin):
     assert [j[:4] for j in база["journal"]] == (
         [("created", "documents", "App\\Models\\CompanyDocument", поля["title"])] if admin else []
     )
+
+
+ФАЙЛ_СОСЕДА = (
+    "insert into company_documents (company_id, type, title, file_path, file_size, is_public, "
+    "moderation_status, created_at, updated_at) select c.id, 'other', 'Ф', 'нет', 1, true, "
+    "'approved', now(), now() from companies c, generate_series(1, 1) where c.slug = 'mine'"
+)
+
+
+@pytest.mark.parametrize(
+    ("файлов", "размер", "принят"),
+    [(199, 1, True), (200, 1, False), (1, 1024**3, False), (1, 1024**3 - 10_000, True)],
+)
+def test_предел_файлов_компании(сайт, файлов, размер, принят):
+    """Файлов у компании — до 200 и до 1 ГБ вместе; чужие не в счёт."""
+
+    def подготовить() -> None:
+        сброс()()
+        sql("delete from company_documents")
+        sql(
+            "insert into company_documents (company_id, type, title, file_path, file_size, "
+            "is_public, moderation_status, created_at, updated_at) select c.id, 'other', 'Ф', "
+            "'нет', %s, true, 'approved', now(), now() from companies c, "
+            "generate_series(1, case c.slug when 'mine' then %s else 300 end)",
+            [размер // файлов, файлов],
+        )
+
+    тело, тип = multipart({"type": "catalog", "title": "Новый", "file": ФАЙЛЫ["pdf"]})
+    итог = отправить(
+        сайт,
+        "/cabinet/company/files",
+        подготовить,
+        снимок,
+        uid=владелец(),
+        body=тело,
+        content_type=тип,
+        headers=inertia(),
+    )
+
+    assert bool(sql("select 1 from company_documents where title = 'Новый'")) is принят
+    ошибки = _ошибки(итог).get("file", [])
+    assert ошибки == [] if принят else "200" in ошибки[0] and "1 ГБ" in ошибки[0]
+
+
+def test_предел_файлов_при_одновременных_загрузках(сайт):
+    """Последнее место заняла соседняя загрузка: этого файла нет ни в базе, ни на диске."""
+    соседняя: list[threading.Thread] = []
+
+    def занять(база: psycopg.Connection[Any]) -> None:
+        # Ждём, пока загрузка дойдёт до замка компании, и занимаем место
+        with база, psycopg.connect(АДРЕС, autocommit=True) as наблюдатель:
+            for _ in range(200):
+                if наблюдатель.execute(
+                    "select 1 from pg_stat_activity where datname = current_database() "
+                    "and wait_event_type = 'Lock'"
+                ).fetchone():
+                    break
+                time.sleep(0.05)
+
+            база.execute(ФАЙЛ_СОСЕДА)
+
+    def подготовить() -> None:
+        сброс()()
+        sql("delete from company_documents")
+        sql(ФАЙЛ_СОСЕДА.replace("(1, 1)", "(1, 199)"))
+        база = psycopg.connect(АДРЕС)
+        база.execute("select id from companies where slug = 'mine' for update")
+        соседняя.append(threading.Thread(target=занять, args=(база,)))
+        соседняя[0].start()
+
+    тело, тип = multipart({"type": "catalog", "title": "Новый", "file": ФАЙЛЫ["pdf"]})
+    итог = отправить(
+        сайт,
+        "/cabinet/company/files",
+        подготовить,
+        снимок,
+        uid=владелец(),
+        body=тело,
+        content_type=тип,
+        headers=inertia(),
+    )
+    соседняя[0].join()
+
+    assert "200" in _ошибки(итог)["file"][0]
+    assert sql("select count(*) from company_documents") == [(200,)]
+    assert итог["база"]["disk"]["mine"] == ["old-file.pdf"]
 
 
 def test_без_компании(сайт):

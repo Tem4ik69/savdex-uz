@@ -1,10 +1,7 @@
 """
-Вход в админку Django по пропуску из Laravel: проверка пропуска и куки.
-
-Пропуск здесь собирается так же, как его собирает PHP
-(App\\Support\\PythonBridge), — чтобы проверить все отказы по отдельности.
-Что подпись от настоящего Laravel сходится, проверяет
-tests/test_bridge_parity.py.
+Кука входа в админку Django (savdex/bridge.py) и её страницы: кто вошёл,
+куда вернуть после входа, выход. Старый вход по пропуску из Laravel
+(/py/login) закрыт: адрес ведёт на страницу входа.
 """
 
 from __future__ import annotations
@@ -24,18 +21,6 @@ from savdex.dashboard import widgets
 APP_KEY = "base64:" + base64.b64encode(b"k" * 32).decode()
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def пропуск(payload: dict, key: bytes | None = None) -> str:
-    raw = base64.b64decode(APP_KEY[7:])
-    key = key or hmac.new(raw, b"savdex-django-bridge-v1", hashlib.sha256).digest()
-    body = _b64(json.dumps(payload).encode())
-
-    return body + "." + _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
-
-
 @pytest.fixture(autouse=True)
 def ключи(monkeypatch, settings):
     monkeypatch.setenv("APP_KEY", APP_KEY)
@@ -43,56 +28,7 @@ def ключи(monkeypatch, settings):
     settings.SECRET_KEY_IS_REAL = True
 
 
-def годный(**поправки) -> dict:
-    return {
-        "uid": 7,
-        "next": "/py/admin/geo/",
-        "exp": int(time.time()) + 60,
-        "nonce": "n",
-    } | поправки
-
-
-class TestПропуск:
-    def test_годный_принимается(self):
-        passed = bridge.verify(пропуск(годный()))
-
-        assert passed == bridge.Pass(uid=7, next="/py/admin/geo/")
-
-    @pytest.mark.parametrize(
-        ("token", "причина"),
-        [
-            ("", "без подписи"),
-            ("abc", "без подписи"),
-            ("abc.", "без подписи"),
-            ("!!!.???", "не разбирается"),
-        ],
-    )
-    def test_мусор(self, token, причина):
-        with pytest.raises(bridge.BridgeError, match=причина):
-            bridge.verify(token)
-
-    def test_просроченный(self):
-        with pytest.raises(bridge.BridgeError, match="просрочен"):
-            bridge.verify(пропуск(годный(exp=int(time.time()) - 1)))
-
-    def test_подписанный_чужим_ключом(self):
-        with pytest.raises(bridge.BridgeError, match="подпись"):
-            bridge.verify(пропуск(годный(), key=b"x" * 32))
-
-    def test_подменённый_номер(self):
-        """Подпись от одного содержимого, содержимое — другое."""
-        token = пропуск(годный(uid=7))
-        _, _, signature = token.partition(".")
-        forged = _b64(json.dumps(годный(uid=1)).encode())
-
-        with pytest.raises(bridge.BridgeError, match="подпись"):
-            bridge.verify(forged + "." + signature)
-
-    @pytest.mark.parametrize("uid", ["7", True, None, 7.0])
-    def test_номер_не_целое(self, uid):
-        with pytest.raises(bridge.BridgeError, match="номера"):
-            bridge.verify(пропуск(годный(uid=uid)))
-
+class TestВход:
     @pytest.mark.parametrize(
         "next_",
         [
@@ -106,15 +42,13 @@ class TestПропуск:
         ],
     )
     def test_чужой_адрес_заменяется(self, next_):
-        assert bridge.verify(пропуск(годный(next=next_))).next == bridge.HOME
+        assert bridge.safe_next(next_) == bridge.HOME
+        assert bridge.safe_next("/py/admin/geo/") == "/py/admin/geo/"
 
     def test_без_app_key_вход_выключен(self, monkeypatch):
         monkeypatch.delenv("APP_KEY")
 
         assert not bridge.enabled()
-
-        with pytest.raises(bridge.BridgeError, match="APP_KEY"):
-            bridge.verify(пропуск(годный()))
 
     def test_без_настоящего_secret_key_вход_выключен(self, settings):
         settings.SECRET_KEY_IS_REAL = False
@@ -155,6 +89,24 @@ def сотрудник(**поправки) -> access.Admin:
     )
 
 
+def вошедший(**настройки) -> Client:
+    """Браузер с кукой входа Анны."""
+    client = Client(**настройки)
+    client.cookies[bridge.COOKIE] = bridge.session_cookie(7)
+
+    return client
+
+
+def пропуск(uid: int) -> str:
+    """Верно подписанный пропуск, какой раньше выдавала админка на Laravel."""
+    key = hmac.new(base64.b64decode(APP_KEY[7:]), b"savdex-django-bridge-v1", hashlib.sha256)
+    payload = {"uid": uid, "next": "/py/admin/geo/", "exp": int(time.time()) + 60, "nonce": "n"}
+    body, _, _ = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().partition("=")
+    подпись = hmac.new(key.digest(), body.encode(), hashlib.sha256).digest()
+
+    return body + "." + base64.urlsafe_b64encode(подпись).decode().rstrip("=")
+
+
 class TestСтраницы:
     """Вход, раздел и выход — с подменённым чтением пользователя из базы."""
 
@@ -173,17 +125,7 @@ class TestСтраницы:
         return люди
 
     def test_вход_и_раздел(self, база):
-        client = Client()
-
-        response = client.post("/py/login", {"token": пропуск(годный())})
-
-        assert response.status_code == 302
-        assert response["Location"] == "/py/admin/geo/"
-
-        cookie = response.cookies[bridge.COOKIE]
-        assert cookie["httponly"] and cookie["path"] == "/py/" and cookie["samesite"] == "Lax"
-
-        page = client.get("/py/admin/")
+        page = вошедший().get("/py/admin/")
 
         assert page.status_code == 200
         assert "Анна" in page.content.decode()
@@ -198,38 +140,30 @@ class TestСтраницы:
         assert response["Location"] == "/py/admin/login/?next=/py/admin/geo/%3Fpage%3D2"
 
     def test_снятые_права_действуют_сразу(self, база):
-        client = Client()
-        client.post("/py/login", {"token": пропуск(годный())})
+        client = вошедший()
 
         база[7] = None  # заблокировали, удалили или сняли роль
 
         assert client.get("/py/admin/").status_code == 302
 
-    def test_плохой_пропуск_не_пускает(self, база):
-        response = Client().post("/py/login", {"token": пропуск(годный(exp=0))})
+    def test_пропуск_больше_не_принимается(self, база):
+        """Даже верно подписанный: адрес только ведёт на страницу входа."""
+        client = Client(enforce_csrf_checks=True)
 
-        assert response.status_code == 403
-        assert bridge.COOKIE not in response.cookies
+        for response in (client.post("/py/login", {"token": пропуск(7)}), client.get("/py/login")):
+            assert response.status_code == 302
+            assert response["Location"] == "/py/admin/login/"
+            assert bridge.COOKIE not in response.cookies
 
-    def test_пропуск_тому_кому_нельзя(self, база):
-        response = Client().post("/py/login", {"token": пропуск(годный(uid=8))})
-
-        assert response.status_code == 403
-
-    def test_вход_только_post(self, база):
-        assert Client().get("/py/login").status_code == 405
+        assert client.get("/py/admin/").status_code == 302
 
     def test_выход_защищён_от_подделки_запроса(self, база):
-        client = Client(enforce_csrf_checks=True)
-        client.post("/py/login", {"token": пропуск(годный())})
+        client = вошедший(enforce_csrf_checks=True)
 
         assert client.post("/py/logout").status_code == 403
 
     def test_выход(self, база):
-        client = Client()
-        client.post("/py/login", {"token": пропуск(годный())})
-
-        response = client.post("/py/logout")
+        response = вошедший().post("/py/logout")
 
         assert response.status_code == 302
         assert response.cookies[bridge.COOKIE].value == ""

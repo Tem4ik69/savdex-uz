@@ -2,7 +2,8 @@
 Страницы ILMORA на сайте Savdex.
 
 - /register/ilmora-register — форма заявки (GET) и её отправка (POST,
-  throttle:10,10,ilmora-register; капчи нет — без SMS и подтверждений).
+  throttle:10,10,ilmora-register; без капчи, SMS и подтверждений — решение
+  владельца от октября 2026, защита — только предел частоты).
   Заявка сохраняется, затем — экран «Заявка принята» с кнопкой «Перейти
   в ILMORA». Аккаунт Savdex не заводится, вход не выполняется;
 - /ilmora/offer — публичная оферта с заявлением (текст — offer/<язык>.txt).
@@ -98,7 +99,7 @@ def page(request: HttpRequest) -> HttpResponse:
 
 @form()
 def submit(request: HttpRequest) -> HttpResponse:
-    """Отправка заявки: проверка, капча, запись — и назад на страницу с «Заявка принята»."""
+    """Отправка заявки: проверка, запись — и назад на страницу с «Заявка принята»."""
     from savdex.web.auth_actions import _session, _to
 
     ctx = _ilmora(

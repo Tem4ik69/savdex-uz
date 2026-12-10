@@ -36,6 +36,10 @@ from savdex.support import mail
 
 from .pg_admin import PYTHON, ОКРУЖЕНИЕ, django, sql, журнал, нужна_база, свежая_база, сотрудник
 
+#: Имя своего почтового сервера: без него отправитель не подтверждается
+СЕРВЕР = "mx.zohomail.com"
+ОКРУЖЕНИЕ = {**ОКРУЖЕНИЕ, "SUPPORT_MAIL_AUTHSERV_ID": СЕРВЕР}
+
 PDF = b"%PDF-1.4\n" + b"0" * 20_000
 LOGO = b"\x89PNG\r\n\x1a\n" + b"0" * 500
 
@@ -156,15 +160,41 @@ def test_автоответ_и_отказ():
         ("mx.zohomail.com; dkim=pass header.d=evil.example", False),
         ("mx.zohomail.com; dkim=fail header.d=mebel.uz; spf=softfail", False),
         ("mx.zohomail.com; dkim=pass header.d=notmebel.uz", False),
+        # DMARC прошла, но про другой домен или неизвестно про какой
+        ("mx.zohomail.com; dmarc=pass header.from=evil.example", False),
+        ("mx.zohomail.com; dmarc=pass", False),
+        ("mx.zohomail.com; dmarc=pass (p=none) header.from=mebel.uz", True),
+        # Текст в кавычках и скобках — не результат проверки
+        ('mx.zohomail.com; spf=pass smtp.mailfrom="a; dkim=pass header.d=mebel.uz"@x.uz', False),
+        ("mx.zohomail.com; spf=fail (a; dkim=pass header.d=mebel.uz)", False),
+        # Заголовок не нашего сервера
+        ("mx.evil.example; dmarc=pass header.from=mebel.uz", False),
     ],
 )
-def test_подтверждённый_отправитель(результат, подлинное):
+def test_подтверждённый_отправитель(результат, подлинное, monkeypatch):
+    monkeypatch.setenv("SUPPORT_MAIL_AUTHSERV_ID", СЕРВЕР)
     raw, _ = _письмо(подлинное=False, заголовки={"Authentication-Results": результат})
 
     assert mail.parse(raw).authentic is подлинное
 
 
-def test_без_проверки_и_с_подложенным_заголовком_не_подтверждён():
+def test_без_имени_своего_сервера_не_подтверждён_никто(monkeypatch):
+    monkeypatch.delenv("SUPPORT_MAIL_AUTHSERV_ID", raising=False)
+    raw, _ = _письмо()
+
+    assert not mail.parse(raw).authentic
+
+
+def test_два_отправителя_не_подтверждены(monkeypatch):
+    monkeypatch.setenv("SUPPORT_MAIL_AUTHSERV_ID", СЕРВЕР)
+    raw, _ = _письмо()
+
+    assert mail.parse(raw).authentic
+    assert not mail.parse(raw.replace(b"\nTo:", b"\nFrom: b@evil.example\nTo:", 1)).authentic
+
+
+def test_без_проверки_и_с_подложенным_заголовком_не_подтверждён(monkeypatch):
+    monkeypatch.setenv("SUPPORT_MAIL_AUTHSERV_ID", СЕРВЕР)
     без, _ = _письмо(подлинное=False)
     # Сервер ставит свой заголовок сверху; присланный отправителем — ниже
     message = EmailMessage()
@@ -340,6 +370,16 @@ def test_неподтверждённое_письмо_ничьё(люди, чи
         (False,),
         (False,),
     ]
+    # Оператору видно, что письмо не подтверждено, — только у ничьих обращений
+    assert sql(
+        "select t.user_id is null, count(m.id) from support_tickets t left join support_messages m "
+        "on m.ticket_id = t.id and m.is_internal and m.body like 'Отправитель не подтверждён%%' "
+        "group by t.id order by t.id"
+    ) == [(False, 0), (True, 1), (True, 1)]
+    _, карточка = django(
+        люди["support"], ("get", f"/py/admin/support/ticket/{ticket + 1}/change/", None)
+    )
+    assert "Отправитель не подтверждён" in карточка["body"]
 
 
 @нужна_база

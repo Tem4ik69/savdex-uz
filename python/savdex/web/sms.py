@@ -27,6 +27,7 @@ from urllib.parse import quote
 import httpx
 
 from savdex import laravel_cache
+from savdex.masking import masked
 from savdex.web import code_lock
 
 log = logging.getLogger("savdex.sms")
@@ -179,12 +180,13 @@ def send_code(phone: str) -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("sms.send_error: %s", e)
+        log.warning("sms.send_error: %s", masked(e))
 
         return False
 
     if not response.is_success:
-        log.warning("sms.send_failed: %s %s", response.status_code, response.text[:500])
+        # Ответ поставщика повторяет номер — в журнал без него
+        log.warning("sms.send_failed: %s %s", response.status_code, masked(response.text)[:500])
 
         return False
 
@@ -225,7 +227,7 @@ def _verify(phone: str, code: str) -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("sms.check_error: %s", e)
+        log.warning("sms.check_error: %s", masked(e))
 
         return False
 

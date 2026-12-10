@@ -1,10 +1,8 @@
 """
-Вход в админку Django по пропуску (/py/login), база PostgreSQL.
+Вход в админку Django по её куке (savdex/bridge.py), база PostgreSQL.
 
-Пропуск собирается здесь по той же схеме, что у PythonBridge::token
-(номер, адрес, срок в минуту, HMAC-SHA256 ключом из APP_KEY);
-принимает его Django — в отдельном процессе, с тем же APP_KEY и той же
-базой, как на сервере. Пользователи заводятся прямо в базе: сотрудник,
+Django — в отдельном процессе, с тем же APP_KEY и той же базой, как на
+сервере. Пользователи заводятся прямо в базе: сотрудник,
 заблокированный, с невыданным ещё паролем, удалённый, не сотрудник.
 
 Нужен PostgreSQL (SAVDEX_PARITY_PG_URL).
@@ -13,14 +11,10 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import json
 import os
-import secrets
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +43,7 @@ pytestmark = pytest.mark.skipif(
     "QUEUE_CONNECTION": "sync",
 }
 
-#: Django в отдельном процессе, как на сервере: входит по пропуску и
+#: Django в отдельном процессе, как на сервере: входит кукой админки и
 #: открывает раздел. Печатает ответы JSON-ом
 ПРОБА = """
 import json, os, sys
@@ -64,7 +58,20 @@ out = []
 
 for step in steps:
     if step[0] == "login":
-        r = client.post("/py/login", {"token": step[1]})
+        # Кука, как её ставит страница входа: номер и отпечаток пароля
+        from django.db import connection
+        from savdex import bridge
+        with connection.cursor() as cursor:
+            cursor.execute("select password, remember_token from users where id = %s", [step[1]])
+            password, token = cursor.fetchone()
+        cookie = bridge.session_cookie(step[1], bridge.stamp(password, token))
+        client.cookies[bridge.COOKIE] = cookie
+        out.append(cookie)
+        continue
+    elif step[0] == "cookie":
+        client.cookies["savdex_py_admin"] = step[1]
+        out.append(None)
+        continue
     elif step[0] == "sql":
         # Отдельным соединением, как правка из другого процесса: из
         # самого Django запись в users не пропустит предохранитель
@@ -124,38 +131,16 @@ def _сотрудник(email: str, **поля: Any) -> int:
     return int(row[0])
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _пропуск(uid: int, next_: str = "/py/admin/", сдвиг: int = 0) -> str:
-    """
-    Пропуск, как его выдавал PythonBridge::token: JSON без экранирования
-    «/», срок — минута от выдачи (сдвиг — выдан в прошлом), подпись —
-    HMAC-SHA256 ключом, выведенным из APP_KEY. Адрес не проверяется:
-    чужой адрес должен отсечь сам Django.
-    """
-    payload = _b64(
-        json.dumps(
-            {
-                "uid": uid,
-                "next": next_,
-                "exp": int(time.time()) + сдвиг + 60,
-                "nonce": secrets.token_hex(8),
-            },
-            separators=(",", ":"),
-        ).encode()
-    )
-    key = hmac.new(KEY, b"savdex-django-bridge-v1", hashlib.sha256).digest()
-
-    return payload + "." + _b64(hmac.new(key, payload.encode(), hashlib.sha256).digest())
-
-
-def _django(*steps: list[str]) -> list[dict[str, Any]]:
+def _django(*steps: list[Any], app_key: str = APP_KEY) -> list[Any]:
     вывод = subprocess.run(
         [sys.executable, "-c", ПРОБА, json.dumps(steps)],
         cwd=PYTHON,
-        env={**ОКРУЖЕНИЕ, "DJANGO_SETTINGS_MODULE": "savdex.settings", "PYTHONPATH": str(PYTHON)},
+        env={
+            **ОКРУЖЕНИЕ,
+            "APP_KEY": app_key,
+            "DJANGO_SETTINGS_MODULE": "savdex.settings",
+            "PYTHONPATH": str(PYTHON),
+        },
         capture_output=True,
         text=True,
         check=True,
@@ -164,12 +149,11 @@ def _django(*steps: list[str]) -> list[dict[str, Any]]:
     return json.loads(вывод)
 
 
-def test_сотрудник_входит_по_пропуску():
+def test_сотрудник_входит():
     uid = _сотрудник("anna@savdex.uz", admin_permissions=json.dumps({"grant": ["plans.view"]}))
 
-    вход, раздел = _django(["login", _пропуск(uid, "/py/admin/")], ["get", "/py/admin/"])
+    _, раздел = _django(["login", uid], ["get", "/py/admin/"])
 
-    assert вход["status"] == 302 and вход["location"] == "/py/admin/", вход
     assert раздел["status"] == 200, раздел
     assert "Анна" in раздел["body"] and "Контент-менеджер" in раздел["body"]
     # Контент-менеджеру справочники выданы — раздел стран виден
@@ -185,55 +169,42 @@ def test_сотрудник_входит_по_пропуску():
         pytest.param({"deleted_at": "2026-01-01 00:00:00"}, id="удалён"),
     ],
 )
-def test_кому_нельзя_пропуск_не_помогает(поля):
+def test_кому_нельзя_кука_не_помогает(поля):
     uid = _сотрудник("nope@savdex.uz", **поля)
 
-    [вход] = _django(["login", _пропуск(uid)])
+    _, раздел = _django(["login", uid], ["get", "/py/admin/"])
 
-    assert вход["status"] == 403, вход
-
-
-def test_просроченный_пропуск():
-    uid = _сотрудник("late@savdex.uz")
-
-    [вход] = _django(["login", _пропуск(uid, сдвиг=-120)])
-
-    assert вход["status"] == 403
+    assert раздел["status"] == 302, раздел
+    assert раздел["location"].startswith("/py/admin/login/?next=")
 
 
-def test_пропуск_с_другим_app_key():
+def test_кука_подписанная_другим_ключом():
     uid = _сотрудник("key@savdex.uz")
-    token = _пропуск(uid)
+    [cookie] = _django(["login", uid])
 
-    вывод = subprocess.run(
-        [sys.executable, "-c", ПРОБА, json.dumps([["login", token]])],
-        cwd=PYTHON,
-        env={
-            **ОКРУЖЕНИЕ,
-            "APP_KEY": "base64:" + base64.b64encode(b"z" * 32).decode(),
-            "DJANGO_SETTINGS_MODULE": "savdex.settings",
-            "PYTHONPATH": str(PYTHON),
-        },
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    _, свой = _django(["cookie", cookie], ["get", "/py/admin/"])
+    _, чужой = _django(
+        ["cookie", cookie],
+        ["get", "/py/admin/"],
+        app_key="base64:" + base64.b64encode(b"z" * 32).decode(),
+    )
 
-    assert json.loads(вывод)[0]["status"] == 403
+    assert свой["status"] == 200
+    assert чужой["status"] == 302
 
 
 def test_закрытые_входы_закрывают_и_админку():
     """Вошёл, потом все входы закрыли (editing.end_everywhere) — кука не годится."""
     uid = _сотрудник("closed@savdex.uz", remember_token="прежний")
 
-    вход, до, _, после = _django(
-        ["login", _пропуск(uid)],
+    _, до, _, после = _django(
+        ["login", uid],
         ["get", "/py/admin/"],
         ["sql", f"update users set remember_token = 'новый' where id = {uid}"],
         ["get", "/py/admin/"],
     )
 
-    assert вход["status"] == 302 and до["status"] == 200
+    assert до["status"] == 200
     assert после["status"] == 302 and после["location"].startswith("/py/admin/login/?next=")
 
 
@@ -241,21 +212,12 @@ def test_блокировка_действует_сразу():
     """Вошёл, потом заблокировали — следующий же запрос уже не пускает."""
     uid = _сотрудник("later@savdex.uz")
 
-    вход, до, _, после = _django(
-        ["login", _пропуск(uid)],
+    _, до, _, после = _django(
+        ["login", uid],
         ["get", "/py/admin/"],
         ["sql", f"update users set status = 'blocked' where id = {uid}"],
         ["get", "/py/admin/"],
     )
 
-    assert вход["status"] == 302
     assert до["status"] == 200
     assert после["status"] == 302 and после["location"].startswith("/py/admin/login/?next=")
-
-
-def test_чужой_адрес_в_пропуске_не_уводит_с_сайта():
-    uid = _сотрудник("next@savdex.uz")
-
-    [вход] = _django(["login", _пропуск(uid, "https://evil.example/py/admin/")])
-
-    assert вход["status"] == 302 and вход["location"] == "/py/admin/"
