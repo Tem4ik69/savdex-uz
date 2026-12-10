@@ -1240,6 +1240,16 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
     def sees_details(self, request: HttpRequest) -> bool:
         return _admin_of(request).sees_details(self.section)
 
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        """
+        Отбор — только по полям, которые роль видит: кому суммы не видны,
+        тот по ним и не отбирает (как OnBoard в crm/admin.py).
+        """
+        if lookup.split("__", 1)[0] in self.money_fields and not self.sees_details(request):
+            return False
+
+        return super().lookup_allowed(lookup, value, request)
+
     def get_queryset(self, request: HttpRequest) -> QuerySet[Order]:
         """Имя покупателя — подзапросом в том же запросе, а не запросом на строку."""
         found: QuerySet[Order] = super().get_queryset(request)

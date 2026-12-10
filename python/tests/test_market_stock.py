@@ -932,6 +932,42 @@ def test_склад_и_пункт_в_своих_разделах(сайт, ме�
 
 
 @нужна_база
+def test_отбор_только_по_видимым_полям(сайт, место):
+    """Чего роль не видит в списке и карточке, по тому в адресе списка не отбирают."""
+    данные = _продавец_и_товар(stock=3)
+    _, number, pk = _заказ(сайт, данные["вариант"])
+    _до_выдачи(pk, место["кладовщик"], выдать=False)
+    заказы = "/py/admin/market/order/"
+    пункт = "/py/admin/market/pointorder/"
+    суммы = ("total__gte=1", "items_total__gte=1", "delivery_total=0", "commission_total__gte=0")
+
+    for uid, раздел, отборы in (
+        (сотрудник("support"), заказы, суммы),
+        (место["кладовщик"], заказы, суммы),
+        (место["выдающий"], пункт, (*суммы, "buyer_user_id__gte=1")),
+    ):
+        открыто, по_номеру, *закрыто = django(
+            uid,
+            ("get", раздел, None),
+            ("get", f"{раздел}?number={number}", None),
+            *(("get", f"{раздел}?{отбор}", None) for отбор in отборы),
+        )[1:]
+        assert number in открыто["body"] and number in по_номеру["body"]
+
+        for отбор, ответ in zip(отборы, закрыто, strict=True):
+            assert number not in ответ["body"], (раздел, отбор)
+
+    # Администратор суммы видит — и отбирает по ним как раньше
+    есть, нет = django(
+        место["админ"],
+        ("get", f"{заказы}?total__gte=1&number={number}", None),
+        ("get", f"{заказы}?total__lt=1&number={number}", None),
+    )[1:]
+    assert есть["status"] == 200 and f"/{pk}/change/" in есть["body"]
+    assert нет["status"] == 200 and f"/{pk}/change/" not in нет["body"]
+
+
+@нужна_база
 def test_отказ_при_получении(сайт, место):
     данные = _продавец_и_товар(stock=3)
     _, number, pk = _заказ(сайт, данные["вариант"])

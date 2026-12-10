@@ -291,6 +291,43 @@ def test_отбор_архива_только_по_видимым_полям(л�
     assert сделка["status"] == 200 and "Поставка арматуры" in сделка["body"]
 
 
+def test_архив_без_подробностей_поиск_порядок_и_связи(люди, monkeypatch):
+    """
+    Роль без подробностей: скрытых полей нет ни в поиске, ни в порядке, ни в
+    отборе через связанные записи.
+    """
+    from savdex.adminsite import site
+    from savdex.crm.models import Deal, Lead
+
+    for модель in (Lead, Deal):
+        раздел = site._registry[модель]
+        monkeypatch.setattr(раздел, "sees_details", lambda request: False)
+        порядок = {
+            getattr(getattr(раздел, столбец, None), "admin_order_field", столбец)
+            for столбец in раздел.get_list_display(None)
+        }
+        assert not set(раздел.detail_fields) & порядок
+        assert not set(раздел.detail_fields) & {f.lstrip("^=@") for f in раздел.search_fields}
+        assert not set(раздел.detail_fields) & {f.lstrip("-") for f in раздел.ordering}
+
+    компания = _стройбаза()
+    [(контакт,)] = sql(
+        "insert into crm_contacts (company_id, name, phone, created_at, updated_at) "
+        "values (%s, 'Скрытый Контакт', '+998907770011', now(), now()) returning id",
+        [компания],
+    )
+    _лид("Связанный лид", люди["sales"], contact_id=контакт, contact_phone="+998907770022")
+
+    ответы = django(
+        люди["moderator"],
+        ("get", f"{LEADS}archive/?contact__phone__contains=7770011", None),
+        ("get", f"{LEADS}archive/?q=7770022", None),
+    )[1:]
+
+    for ответ in ответы:
+        assert "Связанный лид" not in ответ["body"]
+
+
 def test_окно_спрашивает_поля_этапа(люди):
     _лид("Лид", люди["sales"])
 
