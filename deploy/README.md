@@ -86,8 +86,8 @@ Settings → Rules → Rulesets → New ruleset → New branch ruleset:
 Данные тестового — свои, на диске самой машины: придуманные компании,
 объявления и отзывы ([python/savdex/demo.py](../python/savdex/demo.py)),
 а не копия боевой базы. Поэтому письма и SMS с тестового уходят
-по-настоящему (ключи MAIL_* и TELNYX_* — с боевой, «От кого» —
-«SAVDEX (тест)»), а у демо-учёток почты в зоне `.test`: на такие адреса
+по-настоящему (ключи MAIL_* и TELNYX_* вписаны руками — «Ключи почты и
+SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-учёток почты в зоне `.test`: на такие адреса
 сайт писем не шлёт. Оплата и Telegram не подключены.
 
 ## Выкладка
@@ -122,13 +122,28 @@ Settings → Rules → Rulesets → New ruleset → New branch ruleset:
 ([server/staging-reset.sh](server/staging-reset.sh)). На боевом
 (`APP_ENV=production`) команда отказывается работать.
 
-Галочка «ключи почты и SMS» один раз переносит с боевой машины сайта
-настройки `MAIL_*` и `TELNYX_*` в настройки тестового
-([server/env-merge.sh](server/env-merge.sh)) и перезапускает приложение
-([server/staging-restart.sh](server/staging-restart.sh)). Значения в
-журнал не выводятся. Работает только после сброса на демо-данные
-(отметка `/opt/savdex/demo-data`): на копии боевой базы письма ушли бы
-настоящим людям.
+### Ключи почты и SMS
+
+Настройки `MAIL_*` и `TELNYX_*` тестового вписывает руками тот, у кого
+есть доступ к машине: GitHub Actions с тестового на боевые машины не
+ходит. Лучше — отдельные ключи, выписанные для тестового (у сервиса
+почты и у Telnyx), а не боевые: их можно отозвать, не задев сайт.
+
+Только когда на тестовом демо-данные (есть отметка
+`/opt/savdex/demo-data`): на копии боевой базы письма ушли бы настоящим
+людям. На машине тестового, от пользователя `deploy`:
+
+1. `test -f /opt/savdex/demo-data && echo можно` — иначе сначала сброс на
+   демо-данные;
+2. `bash /opt/savdex/src/deploy/server/env-merge.sh` — вставить строки
+   вида `MAIL_MAILER='smtp'`, `MAIL_HOST='…'`, `MAIL_PASSWORD='…'`,
+   `TELNYX_API_KEY='…'` и `MAIL_FROM_NAME='SAVDEX (тест)'`, затем Enter и
+   Ctrl+D ([server/env-merge.sh](server/env-merge.sh)): одноимённые
+   строки заменятся, в ответ — только имена;
+3. `bash /opt/savdex/src/deploy/server/staging-restart.sh` — перезапуск
+   приложения с новыми настройками.
+
+Уже вписанные ключи выкладка не трогает.
 
 ## Превью веток
 

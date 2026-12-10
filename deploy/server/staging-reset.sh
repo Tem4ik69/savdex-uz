@@ -92,8 +92,8 @@ echo "── Демо-данные"
 compose exec -T -u www-data app sh -c \
     'cd /var/www/html && DJANGO_DATABASE_URL="$DB_URL" python/.venv/bin/python python/manage.py demo'
 
-# Отметка «боевых данных здесь нет»: только с ней staging.yml переносит
-# на тестовый ключи почты и SMS (письма отсюда пойдут по-настоящему)
+# Отметка «боевых данных здесь нет»: только с ней на тестовый вписывают
+# ключи почты и SMS (deploy/README.md; письма отсюда пойдут по-настоящему)
 date -Iseconds > "$APP_HOME/demo-data"
 
 echo "── Готово: тестовый сервер на демо-данных"

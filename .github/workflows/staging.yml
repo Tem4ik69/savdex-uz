@@ -18,10 +18,9 @@
 # Данные тестового — свои, на диске самой машины, не боевые: галочка
 # «сбросить на демо-данные» (и «да» в подтверждении) стирает базу и
 # файлы тестового и заводит придуманные компании, объявления и отзывы
-# (deploy/server/staging-reset.sh, manage.py demo). Галочка «ключи почты
-# и SMS» один раз переносит с боевой машины настройки MAIL_* и TELNYX_*:
-# письма и SMS с тестового уходят по-настоящему — поэтому только после
-# сброса на демо-данные.
+# (deploy/server/staging-reset.sh, manage.py demo). Ключи почты и SMS
+# тестового вписывают на машине руками (deploy/README.md, «Ключи почты и
+# SMS»): на боевые машины этот workflow не ходит.
 #
 # Образ собирается на самой машине (deploy/server/deploy.sh): так с
 # GitHub уходит только код, а не образ в сотни мегабайт.
@@ -39,8 +38,6 @@
 #   vars.STAGING_DOMAIN        адрес сайта, по умолчанию staging.savdex.uz
 #   vars.STAGING_BOOTSTRAP_USER  пользователь образа ОС для подготовки
 #                              машины (root или ubuntu), по умолчанию root
-#   vars.PROD_HOST, PROD_KNOWN_HOSTS  боевая машина сайта — для галочки
-#                              «ключи почты и SMS» (как в prod.yml)
 #
 # Репозиторий публичный, журналы Actions видят все: пароли и ключи
 # в журнал не выводятся — пароль уходит на сервер через stdin.
@@ -71,10 +68,6 @@ on:
         description: 'Для сброса — напишите «да»'
         required: false
         default: ''
-      prod_keys:
-        description: 'Перенести с боевой ключи почты и SMS (MAIL_*, TELNYX_*)'
-        type: boolean
-        default: false
 
 concurrency:
   group: staging
@@ -225,51 +218,6 @@ jobs:
             exit 1
           fi
           ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/staging-reset.sh'
-
-      - name: Ключи почты и SMS с боевого
-        if: inputs.prod_keys
-        env:
-          PROD_HOST: ${{ vars.PROD_HOST }}
-          PROD_KNOWN_HOSTS: ${{ vars.PROD_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          # Письма и SMS отсюда пойдут по-настоящему: только когда на
-          # тестовом демо-данные, а не копия боевой базы с людьми
-          if ! ssh -l deploy staging 'test -f /opt/savdex/demo-data'; then
-            echo "::error::На тестовом нет отметки о демо-данных — сначала сброс (галочка «сбросить на демо-данные» и «да»)."
-            exit 1
-          fi
-          if [ -z "$PROD_HOST" ]; then
-            echo "::error::Нет переменной PROD_HOST"
-            exit 1
-          fi
-          if [ -n "$PROD_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$PROD_KNOWN_HOSTS" | tr -d '\r' >> ~/.ssh/known_hosts
-          else
-            ssh-keyscan -t ed25519 "$PROD_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          fi
-          prod() {
-            ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-              -o UpdateHostKeys=no "deploy@$PROD_HOST" "$@"
-          }
-          if ! prod true; then
-            echo "::error::Нет доступа к боевой машине $PROD_HOST по SSH (ключ DEPLOY_SSH_KEY, PROD_KNOWN_HOSTS)."
-            exit 1
-          fi
-          # Значения — только в файле раннера и на тестовом, в журнал не
-          # выводятся; «От кого» у тестового — свой, с пометкой
-          umask 077
-          prod "grep -E '^(MAIL|TELNYX)_[A-Z_]+=' /opt/savdex/env/app.env || true" \
-            | grep -v -E '^MAIL_(FROM_NAME|LOG_PATH)=' > "$RUNNER_TEMP/keys.env" || true
-          if ! grep -q '^TELNYX_API_KEY=' "$RUNNER_TEMP/keys.env" || ! grep -q '^MAIL_PASSWORD=' "$RUNNER_TEMP/keys.env"; then
-            rm -f "$RUNNER_TEMP/keys.env"
-            echo "::error::На боевой машине нет MAIL_PASSWORD или TELNYX_API_KEY в настройках."
-            exit 1
-          fi
-          echo "MAIL_FROM_NAME='SAVDEX (тест)'" >> "$RUNNER_TEMP/keys.env"
-          ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/env-merge.sh' < "$RUNNER_TEMP/keys.env"
-          rm -f "$RUNNER_TEMP/keys.env"
-          ssh -l deploy staging 'bash /opt/savdex/src/deploy/server/staging-restart.sh'
 
       - name: Проверка снаружи
         if: steps.fresh.outputs.skip != 'true'

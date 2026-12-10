@@ -68,3 +68,11 @@ def test_тревоги_pr_без_секретов():
             условие = задача.split("\n    runs-on:", 1)[0]
             assert "github.event_name != 'pull_request'" in условие, название
             assert MAIN in условие, название
+
+
+# ── Тестовый и превью — отдельно от боевых машин ────────────────────
+
+
+@pytest.mark.parametrize("имя", ["staging.yml", "preview.yml"])
+def test_с_тестового_на_боевые_не_ходят(имя):
+    assert "PROD_" not in _текст(имя)
