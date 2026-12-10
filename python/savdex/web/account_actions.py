@@ -441,16 +441,18 @@ def _found(ctx: Context) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def _send_reset_sms(phone: str, known: bool = True) -> None:
+def _send_reset_sms(phone: str) -> None:
     """
-    Код в SMS — только на подтверждённый номер (known=False — проверить
-    здесь), не заблокированный пятью неверными кодами и в пределах суток:
-    каждое SMS платное.
+    Код в SMS — только на номер, который целиком подтверждён в учётке
+    (sms.owner_of), не заблокированный пятью неверными кодами и в пределах
+    суток: каждое SMS платное.
     """
     from savdex.web import sms
 
-    if (known or sms.verified_user(phone) is not None) and (
-        sms.locked_minutes(phone) == 0 and not sms.daily_limit_reached(phone)
+    if (
+        sms.owner_of(phone) is not None
+        and sms.locked_minutes(phone) == 0
+        and not sms.daily_limit_reached(phone)
     ):
         sms.send_code(phone)
 
@@ -633,9 +635,7 @@ def forgot_sms(request: HttpRequest) -> HttpResponse:
     store.put(SESSION_RESET_LOGIN, phone)
     store.put(SESSION_RESET_PHONE, phone)
 
-    return _sent(
-        ctx, ctx.t("messages.auth.reset_sent_sms"), lambda: _send_reset_sms(phone, known=False)
-    )
+    return _sent(ctx, ctx.t("messages.auth.reset_sent_sms"), lambda: _send_reset_sms(phone))
 
 
 @form()
@@ -673,7 +673,8 @@ def forgot_sms_confirm(request: HttpRequest) -> HttpResponse:
     if (locked := code_lock.locked_message(ctx, target)) is not None:
         return _with_errors(ctx, {"sms_code": [locked]})
 
-    user = sms.verified_user(phone) if phone is not None else None
+    # Код доказывает номер, на который ушёл, — учётка нужна ровно с ним
+    user = sms.owner_of(phone) if phone is not None else None
 
     if phone is None or user is None or not sms.check_code(phone, code):
         if phone is None or user is None:
