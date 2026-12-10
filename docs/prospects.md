@@ -119,8 +119,10 @@
 4. **Ящик**: создать `sales@team.savdex.uz`, включить SMTP и завести
    пароль приложения (если включена двухфакторная защита — обычный пароль
    по SMTP не пустят).
-5. **Render** → сервис → Environment → добавить переменные и сохранить
-   (сервис перезапустится):
+5. **Настройки приложения** на боевых машинах сайта и админки —
+   `/opt/savdex/env/app.env`: вписать скриптом
+   [deploy/server/env-merge.sh](../deploy/server/env-merge.sh) строками
+   вида `ИМЯ='значение'`. Вступают в силу со следующим релизом:
 
    | Переменная | Значение |
    |---|---|
@@ -128,7 +130,7 @@
    | `PROSPECT_MAIL_HOST` | SMTP-сервер из справки сервиса (`smtp.zoho.com`, `smtp.yandex.ru`, `smtp.gmail.com`…) |
    | `PROSPECT_MAIL_PORT` | `465` (сразу TLS) или `587` |
    | `PROSPECT_MAIL_USERNAME` | `sales@team.savdex.uz` |
-   | `PROSPECT_MAIL_PASSWORD` | пароль приложения — только в панели Render, никуда больше |
+   | `PROSPECT_MAIL_PASSWORD` | пароль приложения — только в `app.env` на машинах, никуда больше |
    | `PROSPECT_MAIL_FROM_ADDRESS` | `sales@team.savdex.uz` |
    | `PROSPECT_MAIL_FROM_NAME` | например `SavdEx` или `Камола из SavdEx` |
    | `PROSPECT_MAIL_PER_DAY` | по желанию; первую неделю — `30` |

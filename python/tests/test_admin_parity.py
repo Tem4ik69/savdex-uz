@@ -429,7 +429,7 @@ def test_деплой_не_сбрасывает_пароль():
 
 def test_пароль_из_окружения():
     """
-    --password-from-env (docker/render-entrypoint.sh): пароль — из
+    --password-from-env (docker/entrypoint.sh): пароль — из
     ADMIN_PASSWORD, а не аргументом (тот виден в /proc/*/cmdline), и
     в журнал запуска он не печатается.
     """

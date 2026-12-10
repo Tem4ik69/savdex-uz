@@ -55,7 +55,7 @@ Telegram-бот у себя без настоящего бота: `TELEGRAM_BOT_
 | `notify` | Раз в минуту: письма и Telegram по уведомлениям кабинета и новые объявления и тендеры в Telegram по категориям компании (`--once`) |
 
 Запускаются как `uv run python manage.py <команда>`; на сервере их
-запускает `docker/render-entrypoint.sh`.
+запускает `docker/entrypoint.sh`.
 
 ## Что здесь лежит
 

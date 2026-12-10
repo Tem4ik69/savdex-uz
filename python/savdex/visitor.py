@@ -54,7 +54,7 @@ def whoami(request: HttpRequest) -> HttpResponse:
         }
 
     # Каким адресом площадка видит посетителя и откуда он взят — чтобы
-    # на Render сверить замок от перебора (savdex/audit.client_ip).
+    # на сервере сверить замок от перебора (savdex/audit.client_ip).
     # Только сотруднику и на машине разработчика: остальным это подсказка,
     # каким заголовкам сайт верит
     if staff or settings.DEBUG:

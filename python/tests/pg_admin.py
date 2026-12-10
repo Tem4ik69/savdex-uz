@@ -123,7 +123,7 @@ def свежая_база() -> None:
         ).fetchone()
 
         # Права по умолчанию живут в схеме и уходят вместе с ней — вернуть,
-        # как их настраивают на Render (docs/migration-to-python.md, роль
+        # как их настраивали при переносе (docs/migration-to-python.md, роль
         # savdex_django): новые таблицы Django видит на чтение
         if роль:
             соединение.execute("grant usage on schema public to savdex_django")

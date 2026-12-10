@@ -57,7 +57,7 @@ def _token() -> str:
 
 
 def _image(ctx: Context, path: str | None) -> str | None:
-    """Снимок визитки на текущем хосте: QR раздают и с адреса Render, и со своего домена."""
+    """Снимок визитки на том же хосте, с которого открыта страница."""
     return ctx.url("storage/" + path) if path else None
 
 

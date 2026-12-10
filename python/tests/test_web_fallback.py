@@ -3,8 +3,7 @@
 
 Проверки Django: страница 404 на адресах без маршрута (с языковым
 префиксом и без) — без сессии, как было у обработчика исключений
-Laravel; переход со служебного адреса Render на домен (CanonicalHost);
-бывшая панель Filament ведёт в админку Django, служебные адреса
+Laravel; бывшая панель Filament ведёт в админку Django, служебные адреса
 Livewire и Filament — 404, страница 500 не роняет ответ, даже если не
 собирается сама.
 
@@ -51,21 +50,6 @@ def test_404_без_маршрута(сайт, path):
     # Общие пропсы есть (без них страница была пустой), адрес — как в браузере
     assert "support" in стр["props"] and стр["props"]["auth"]["user"] is None
     assert стр["url"] == path
-
-
-@pytest.mark.parametrize("path", ["/help", "/uz/catalog?q=a", "/"])
-def test_служебный_адрес_render_на_домен(сайт, path):
-    host = {"Host": "savdex-abc.onrender.com"}
-    д = открыть(сайт, path, headers=host)
-
-    assert д["status"] == 301
-    assert д["headers"]["location"] == сайт + path
-
-
-def test_up_на_служебном_адресе_не_уводит(сайт):
-    ответ = из_django(сайт, "/up", headers={"Host": "savdex-abc.onrender.com"})
-
-    assert ответ["status"] == 200
 
 
 @pytest.mark.parametrize(

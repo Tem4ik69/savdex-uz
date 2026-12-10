@@ -115,7 +115,7 @@ def test_у_выкладки_и_кода_владельца_базы_есть_в
 
     assert {"/.github/workflows/", "/deploy/", "/docker/", "/Dockerfile"} <= set(владельцы)
     # Команды, которые скрипт запуска выполняет владельцем базы
-    запуск = (корень / "docker/render-entrypoint.sh").read_text(encoding="utf-8")
+    запуск = (корень / "docker/entrypoint.sh").read_text(encoding="utf-8")
     команды = set(re.findall(r"\bpy_owner ([a-z_]+)", запуск))
     assert команды
     for команда in команды:
