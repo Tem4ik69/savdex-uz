@@ -109,9 +109,15 @@ fi
     # тоже. Кэш в базе не годится: с ним выключены ограничения частоты
     echo "CACHE_STORE=file"
     echo "SAVDEX_CACHE_DIR=/var/data/storage/cache"
-    # Адрес посетителя (savdex/audit.py) — из X-Forwarded-For, который
-    # Caddy пишет сам. Заголовки края сети (CF-Connecting-IP) — у Render,
-    # где перед ним Cloudflare; здесь Cloudflare нет — не читать
+    # Адрес посетителя (savdex/audit.py) — из X-Forwarded-For. Присланный
+    # посетителем Caddy отбрасывает и пишет свой, с его адресом; Apache в
+    # контейнере дописывает справа того, от кого пришёл запрос, — сам Caddy.
+    # До Django доходит «посетитель, Caddy»: своих прокси справа — два. У
+    # Render цепочка другая и число другое: перекрывает и то, что приехало
+    # оттуда в app.env. Добавится прокси перед Caddy — поправить здесь
+    echo "SAVDEX_PROXY_HOPS=2"
+    # Заголовки края сети (CF-Connecting-IP) — у Render, где перед ним
+    # Cloudflare; здесь Cloudflare нет — не читать
     echo "SAVDEX_CLIENT_IP_HEADERS="
     if [ "$ROLE" = web ]; then
         # Только посетители: фоновые задачи — на машине админки, адреса

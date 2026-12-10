@@ -29,9 +29,13 @@ SKIP = {
     "DJANGO_DATABASE_URL",
     # Адрес сайта и роль машины — role.env (deploy/server/prod-app.sh)
     "APP_URL", "DJANGO_ALLOWED_HOSTS", "SAVDEX_ROLE", "SAVDEX_MIGRATE",
-    "SAVDEX_BACKGROUND", "SAVDEX_SCHEDULE_STATE", "PYTHON_WORKERS",
+    "SAVDEX_BACKGROUND", "SAVDEX_SCHEDULE_STATE", "CACHE_STORE",
+    "SAVDEX_CACHE_DIR", "PYTHON_WORKERS",
     "PYTHON_THREADS", "PYTHON_ADMIN_WORKERS", "PYTHON_ADMIN_THREADS",
     "PYTHON_WORKER_MB", "PYTHON_RESERVED_MB",
+    # Адрес посетителя (savdex/audit.py): перед сайтом у Render — его
+    # балансировщик и Cloudflare, здесь — Caddy; значения — в role.env
+    "SAVDEX_PROXY_HOPS", "SAVDEX_CLIENT_IP_HEADERS", "SAVDEX_EDGE_NETWORKS",
 }
 # KUBERNETES_* — адрес служебного API кластера, в котором Render держит
 # службу; на машинах Uztelecom его нет

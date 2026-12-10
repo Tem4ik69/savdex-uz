@@ -9,9 +9,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from django.test import RequestFactory
+
+from savdex import audit
 
 КОРЕНЬ = Path(__file__).resolve().parents[2]
 СЕРВЕР = КОРЕНЬ / "deploy" / "server"
@@ -148,3 +152,79 @@ def test_релиз_не_берёт_образ_с_тестового():
 
     assert "STAGING_HOST" not in выкладка and "ssh staging" not in выкладка
     assert "SAVDEX_SHA='$sha' bash /opt/savdex/src/deploy/server/prod-build.sh" in выкладка
+
+
+# ── Настройки ролей боевых машин ────────────────────────────────────
+
+
+def _роль(tmp_path: Path, роль: str) -> tuple[dict[str, str], Path]:
+    """prod-app.sh до запуска контейнеров: role.env и каталог настроек."""
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    db = "DB_CONNECTION=pgsql\n"
+    if роль == "admin":
+        db += "DB_URL=postgresql://savdex:p@10.0.1.30:5432/savdex\n"
+    db += "DJANGO_DATABASE_URL=postgresql://savdex_django:p@10.0.1.30:5432/savdex\n"
+    (env_dir / "db.env").write_text(db, encoding="utf-8")
+    # Число прокси, приехавшее с Render
+    (env_dir / "app.env").write_text("APP_KEY=x\nSAVDEX_PROXY_HOPS='1'\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # compose — сбой: до настоящего запуска дело не доходит
+    docker = '#!/bin/bash\necho "$*" >> "$LOG"\n[ "$1" != compose ]\n'
+    ip = '#!/bin/bash\necho "1.1.1.1 via 10.0.1.1 dev eth0 src 10.0.1.16 uid 1000"\n'
+    for имя, текст in (("docker", docker), ("ip", ip)):
+        (bin_dir / имя).write_text(текст, encoding="utf-8", newline="\n")
+        (bin_dir / имя).chmod(0o755)
+
+    итог = _bash(
+        'PATH="$(cd "$BIN" && pwd):$PATH" bash "$SCRIPT" abc123 $ARGS < /dev/null',
+        BIN=bin_dir.as_posix(),
+        SCRIPT=(СЕРВЕР / "prod-app.sh").as_posix(),
+        ARGS="--migrate" if роль == "admin" else "",
+        SAVDEX_ROLE=роль,
+        SAVDEX_HOME=tmp_path.as_posix(),
+        DB_IP="10.0.1.30",
+        ADMIN_IP="10.0.1.16",
+        LOG=(tmp_path / "log").as_posix(),
+    )
+    assert "── " in итог.stdout, итог.stderr
+
+    return _переменные(env_dir / "role.env"), env_dir
+
+
+def _переменные(файл: Path) -> dict[str, str]:
+    строки = файл.read_text(encoding="utf-8").splitlines()
+
+    return dict(с.split("=", 1) for с in строки if "=" in с and not с.startswith("#"))
+
+
+@pytest.mark.parametrize("роль", ["web", "admin"])
+def test_адрес_посетителя_за_caddy(tmp_path: Path, monkeypatch, роль):
+    """Caddy пишет адрес посетителя, Apache дописывает справа адрес Caddy."""
+    настройки, _ = _роль(tmp_path, роль)
+    for имя in ("SAVDEX_PROXY_HOPS", "SAVDEX_CLIENT_IP_HEADERS"):
+        monkeypatch.setenv(имя, настройки[имя])
+
+    for caddy in ("172.18.0.3", "10.0.1.5"):
+        запрос = RequestFactory().get(
+            "/", REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_FOR=f"203.0.113.5, {caddy}"
+        )
+        assert audit.client_ip(запрос) == "203.0.113.5"
+
+    # role.env — последним: перекрывает app.env
+    compose = (КОРЕНЬ / "deploy/prod/app/compose.yml").read_text(encoding="utf-8")
+    assert re.findall(r"/env/([\w-]+\.env)$", compose, re.M)[-1] == "role.env"
+
+
+def test_настройки_прокси_с_render_не_переносятся():
+    итог = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(СЕРВЕР / "render-env.py")],
+        input=b"APP_KEY=k\0SAVDEX_PROXY_HOPS=1\0SAVDEX_CLIENT_IP_HEADERS=x\0MAIL_HOST=m\0",
+        capture_output=True,
+        check=True,
+    )
+    строки = [s for s in итог.stdout.decode().splitlines() if not s.startswith("#")]
+
+    assert строки == ["APP_KEY='k'", "MAIL_HOST='m'"]
