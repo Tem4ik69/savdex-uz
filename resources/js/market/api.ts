@@ -74,7 +74,8 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
     if (response.ok) return data as T;
 
-    if (response.status === 401 && loginRedirect) {
+    // needCode — вход уже есть, не хватает кода из Telegram (экран пункта): не на вход
+    if (response.status === 401 && loginRedirect && data.needCode !== true) {
         window.location.assign(typeof data.login === 'string' ? data.login : localize('/login'));
     }
 
@@ -92,6 +93,8 @@ export interface Loaded<T> {
     error: string | null;
     /** Код ответа при ошибке: 404 — «нет такого», 401 — нужен вход, 403 — нельзя */
     status: number | null;
+    /** 401 от экрана пункта: вошёл, но нужен код из Telegram (point/code/…) */
+    needCode: boolean;
     loading: boolean;
     reload: () => void;
 }
@@ -103,11 +106,12 @@ export interface Loaded<T> {
  * отдаём с заглушками, данные приходят уже в браузере.
  */
 export function useApi<T>(path: string | null): Loaded<T> {
-    const [state, setState] = useState<{ path: string | null; data: T | null; error: string | null; status: number | null }>({
+    const [state, setState] = useState<{ path: string | null; data: T | null; error: string | null; status: number | null; needCode: boolean }>({
         path: null,
         data: null,
         error: null,
         status: null,
+        needCode: false,
     });
     const [turn, setTurn] = useState(0);
     const alive = useRef(true);
@@ -126,13 +130,13 @@ export function useApi<T>(path: string | null): Loaded<T> {
         const controller = new AbortController();
 
         api<T>(path, { signal: controller.signal, loginRedirect: false })
-            .then((data) => alive.current && setState({ path, data, error: null, status: null }))
+            .then((data) => alive.current && setState({ path, data, error: null, status: null, needCode: false }))
             .catch((error: unknown) => {
                 if (controller.signal.aborted || !alive.current) return;
 
                 const failure = error instanceof ApiError ? error : new ApiError(fallback(), 0);
 
-                setState({ path, data: null, error: failure.message, status: failure.status });
+                setState({ path, data: null, error: failure.message, status: failure.status, needCode: failure.data.needCode === true });
             });
 
         return () => controller.abort();
@@ -146,6 +150,7 @@ export function useApi<T>(path: string | null): Loaded<T> {
         data: fresh ? state.data : null,
         error: fresh ? state.error : null,
         status: fresh ? state.status : null,
+        needCode: fresh && state.needCode,
         loading: path !== null && !fresh,
         reload,
     };

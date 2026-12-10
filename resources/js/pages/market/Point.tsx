@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import { Batches } from '@/components/market/staff/Batches';
 import { Cash } from '@/components/market/staff/Cash';
 import { Issue } from '@/components/market/staff/Issue';
+import { PointCode } from '@/components/market/staff/PointCode';
 import { Unclaimed } from '@/components/market/staff/Unclaimed';
 import { StaffGate, StaffLayout, type StaffTab } from '@/layouts/StaffLayout';
 import { lang } from '@/market/lang';
@@ -19,7 +20,8 @@ const TABS: PointTab[] = ['issue', 'batches', 'unclaimed', 'cash'];
  * Экран сотрудника пункта выдачи (телефон): выдать по коду, принять
  * партию, невостребованные, наличные за день. Только свой пункт — проверяет
  * сервер (/market/api/point/…); имени и телефона покупателя экран не
- * видит (решение 23.11). До адресов — образцы.
+ * видит (решение 23.11). После пароля — код из Telegram (PointCode).
+ * До адресов — образцы.
  */
 export default function MarketPoint({ tab }: { tab: PointTab }) {
     const L = lang(staffText);
@@ -33,7 +35,9 @@ export default function MarketPoint({ tab }: { tab: PointTab }) {
 
     return (
         <StaffLayout kind="point" title={`${L.pointTitle} · SavdEx Market`} place={me.data?.point ?? null} staff={me.data?.staff.name ?? null} tabs={tabs} tab={tab}>
-            {blocked ? (
+            {auth.user && me.needCode ? (
+                <PointCode done={me.reload} />
+            ) : blocked ? (
                 <StaffGate kind="point" status={auth.user ? me.status : 401} error={me.error} reload={me.reload} />
             ) : (
                 <>
