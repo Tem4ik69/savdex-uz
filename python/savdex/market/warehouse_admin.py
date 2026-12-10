@@ -1654,6 +1654,31 @@ class PointOrderAdmin(_Actions):
 
     fields = ("number", "state", "point", "to_pay", "contents", "ready", "issued")
     readonly_fields = fields
+    #: Что пункт видит в списке и карточке — по этому и отбирает. «К оплате»
+    #: видна не у всех заказов, поэтому суммы здесь нет
+    visible_fields = (
+        "number",
+        "status",
+        "pickup_point",
+        "pickup_point_id",
+        "payment_method",
+        "ready_at",
+        "issued_at",
+        "issued_by",
+    )
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        """
+        Отбор — только по тому, что пункт видит. Администратору остальное
+        видно в «Заказах».
+        """
+        if lookup.split("__", 1)[0] not in self.visible_fields:
+            admin_ = _admin_of(request)
+
+            if not (admin_.can("market_orders.view") and admin_.sees_details("market_orders")):
+                return False
+
+        return super().lookup_allowed(lookup, value, request)
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[PointOrder]:
         found: QuerySet[PointOrder] = (

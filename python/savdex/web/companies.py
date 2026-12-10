@@ -157,8 +157,49 @@ def has_domain(url: str | None) -> bool:
     return bool(_DOMAIN.match(host))
 
 
+#: Адреса мессенджеров: это способ связи, а не сайт — он за раскрытием
+_MESSENGER_HOSTS = (
+    "t.me",
+    "telegram.me",
+    "telegram.dog",
+    "wa.me",
+    "whatsapp.com",
+    "viber.com",
+    "viber.me",
+    "m.me",
+    "signal.me",
+)
+
+
+def _is_messenger(url: str) -> bool:
+    """Ссылка на мессенджер: сам адрес и поддомены («api.whatsapp.com», «имя.t.me»)."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+
+    return any(host == h or host.endswith("." + h) for h in _MESSENGER_HOSTS)
+
+
+def website_ok(value: Any) -> bool:  # noqa: ANN401
+    """
+    Сайт виден всем без раскрытия — поэтому только адрес сайта с настоящим
+    доменом: без пробелов, без девяти цифр подряд (телефон в «Сайт»
+    прятали мимо оплаты, Н21) и не ссылка на мессенджер. Схема
+    необязательна: «savdex.uz».
+    """
+    if not isinstance(value, str):
+        return False
+
+    site = value.strip()
+
+    if site == "" or re.search(r"\s", site) or len(re.findall(r"\d", site)) >= 9:
+        return False
+
+    url = site if "://" in site else "https://" + site
+
+    return has_domain(url) and not _is_messenger(url)
+
+
 def website_url(site: str | None) -> str | None:
-    """Company::websiteUrl. Без настоящего домена — None: кнопка «Сайт компании» не появится."""
+    """Company::websiteUrl. Не адрес сайта — None: кнопка «Сайт компании» не появится."""
     site = (site or "").strip(_TRIM)
 
     if site == "":
@@ -166,7 +207,7 @@ def website_url(site: str | None) -> str | None:
 
     url = site if site.startswith(("http://", "https://")) else "https://" + site
 
-    return url if has_domain(url) else None
+    return url if website_ok(url) else None
 
 
 def card(

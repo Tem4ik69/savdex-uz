@@ -20,20 +20,21 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from django.db import connection
+from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
 
+from savdex import audit
+from savdex.contact_mask import mask_fields
 from savdex.guards import allowed_writes
 from savdex.tenders.slug import slugify
-from savdex.web import analytics, eloquent
+from savdex.web import analytics, eloquent, ui
 from savdex.web import tin as tin_rules
 from savdex.web.actions import form
 from savdex.web.cabinet import SERVICE_TYPES, _rows, company_of
-from savdex.web.chat_actions import mask_fields
 from savdex.web.city_choice import city_in_country, resolve_other
-from savdex.web.companies import has_domain
+from savdex.web.companies import has_domain, website_ok
 from savdex.web.forms import action, back, flash, input_of, invalid, redirect
-from savdex.web.listing_actions import _stamp
+from savdex.web.listing_actions import _notify_company, _stamp
 from savdex.web.resume_actions import _exists
 from savdex.web.search_text import index
 from savdex.web.shared import Context
@@ -67,11 +68,11 @@ LOCKED_FIELDS = ("name", "legal_name", "tin", "address")
 
 #: Свободный текст компании, который видят все: телефон, почта, ник в нём —
 #: мимо платного раскрытия, поэтому «[•••]», как в объявлении (Н21)
-FREE_TEXT = ("name", "description")
+FREE_TEXT = ("name", "description", "custom_category")
 
 
 def mask_free_text(fields: dict[str, Any]) -> None:
-    """Контакты в названии и описании компании — «[•••]» (на месте)."""
+    """Контакты в названии, описании и своей категории компании — «[•••]» (на месте)."""
     mask_fields(fields, FREE_TEXT)
 
 
@@ -129,6 +130,130 @@ def changed_profile_fields(company: dict[str, Any], data: dict[str, Any]) -> lis
             changed.append(field)
 
     return changed
+
+
+#: По этим сведениям модератор проверял компанию: сменились — проверка заново
+VERIFIED_FIELDS = ("name", "legal_name", "tin")
+
+#: Документы, которые подтверждают компанию (CompanyDocument::VERIFICATION_TYPES)
+VERIFICATION_DOCUMENTS = ("registration", "license", "certificate", "quality")
+
+
+def _verified_value(field: str, value: Any) -> str | None:  # noqa: ANN401
+    """Сведение для сравнения: регистр и лишние пробелы (у номера — и дефисы) не в счёт."""
+    text = _profile_value(field, value)
+
+    if text is None:
+        return None
+
+    if field == "tin":
+        return str(tin_rules.normalize(text))
+
+    return " ".join(text.split()).casefold()
+
+
+def replaced_verified_fields(company: dict[str, Any], fields: dict[str, Any]) -> list[str]:
+    """Какие из проверенных сведений стали другими; заполнить пустое — не смена."""
+    return [
+        field
+        for field in VERIFIED_FIELDS
+        if field in fields
+        and (current := _verified_value(field, company.get(field))) is not None
+        and current != _verified_value(field, fields[field])
+    ]
+
+
+def save_profile(ctx: Context, company: dict[str, Any], values: dict[str, Any]) -> bool:
+    """
+    Правка своей компании владельцем. Сменились название, юридическое имя
+    или номер — уровень проверки снимается (любой: и «Контакты
+    подтверждены» дан прежней компании), а принятые документы проверки
+    возвращаются в очередь модератора. Вернуть — снята ли проверка.
+
+    Компания без проверки сохраняется как обычно.
+    """
+    changed = replaced_verified_fields(company, values)
+
+    with transaction.atomic():
+        # Уровень — под замком: модератор мог поставить его только что
+        fresh = _rows(
+            "select verification_level, verified_at, verified_by from companies "
+            "where id = %s for update",
+            [company["id"]],
+        )[0]
+        company.update(fresh)
+        level = int(fresh["verification_level"] or 0)
+        reset = bool(changed) and level > 0
+        before = {field: company.get(field) for field in changed}
+
+        if reset:
+            values = {
+                **values,
+                "verification_level": 0,
+                "verified_at": None,
+                "verified_by": None,
+            }
+
+        eloquent.save(
+            ctx,
+            "companies",
+            company,
+            values,
+            section="companies",
+            model="Company",
+            saving=_search_text,
+            casts=CASTS,
+        )
+
+        if reset:
+            _verification_reset(ctx, company, level, before)
+
+    return reset
+
+
+def _verification_reset(
+    ctx: Context, company: dict[str, Any], level: int, before: dict[str, Any]
+) -> None:
+    """Документы — на проверку заново, строка журнала и уведомление компании."""
+    now = _stamp(eloquent.now())
+
+    with allowed_writes("company_documents"), connection.cursor() as cursor:
+        cursor.execute(
+            "update company_documents set moderation_status = 'pending', moderation_note = null, "
+            "moderated_by = null, moderated_at = null, updated_at = %s "
+            "where company_id = %s and type = any(%s) and moderation_status = 'approved'",
+            [now, company["id"], list(VERIFICATION_DOCUMENTS)],
+        )
+
+    # Номер в журнал не пишется: у физлица и фрилансера это ПИНФЛ
+    names = [field for field in before if field != "tin"]
+    audit.record(
+        connection,
+        action="updated",
+        section="companies",
+        actor=None,
+        subject_type="App\\Models\\Company",
+        subject_id=company["id"],
+        subject_label=audit.label(company, "Company", company["id"]),
+        changes={
+            "before": {**{f: before[f] for f in names}, "verification_level": level},
+            "after": {**{f: company[f] for f in names}, "verification_level": 0},
+        },
+        note="Владелец сменил " + ", ".join(_FIELD_NAMES[f] for f in before) + " — проверка снята",
+        ip=audit.client_ip(ctx.request),
+    )
+    _notify_company(
+        ctx,
+        company,
+        "moderation",
+        lambda locale: ui.t("messages.moderation.verification_reset", locale),
+        "warning",
+        "/cabinet/company",
+    )
+
+
+#: Названия проверенных сведений — для строки журнала
+_FIELD_NAMES = {"name": "название", "legal_name": "юридическое название", "tin": "ИНН"}
 
 
 def _tin(ctx: Context, country: str | None, messages: list[str], *, person: bool = False) -> Check:
@@ -334,7 +459,14 @@ def update(request: HttpRequest) -> HttpResponse:
         "city_id": ["nullable", _exists("cities"), city_in_country(data, company)],
         "address": ["nullable", "string", "max:255"],
         "description": ["nullable", "string", "max:5000"],
-        "website": ["nullable", "string", "max:190", "url", Check("url", has_domain)],
+        "website": [
+            "nullable",
+            "string",
+            "max:190",
+            "url",
+            Check("url", has_domain),
+            Check("website", website_ok),
+        ],
         "founded_year": ["nullable", "integer", f"between:1850,{year}"],
         "employees_range": ["nullable", "string", "max:20"],
         "type": ["nullable", "string", "max:30"],
@@ -357,6 +489,7 @@ def update(request: HttpRequest) -> HttpResponse:
             "founded_year.between": ctx.t("messages.company.founded_between", year=year),
             "tin.unique": ctx.t("messages.company.tin_unique"),
             "city_id.city_country": ctx.t("messages.company.city_country"),
+            "website.website": ctx.t("messages.contact.website_format"),
             "phone.required": ctx.t("messages.register.phone_required"),
             "phone.regex": ctx.t("messages.phone_format"),
             "email.email": ctx.t("messages.register.email_format"),
@@ -391,17 +524,10 @@ def update(request: HttpRequest) -> HttpResponse:
 
         return redirect(ctx, ctx.url("/cabinet/company"))
 
-    eloquent.save(
-        ctx,
-        "companies",
-        company,
-        fields,
-        section="companies",
-        model="Company",
-        saving=_search_text,
-        casts=CASTS,
-    )
-    flash(ctx, "success", ctx.t("messages.company.saved"))
+    if save_profile(ctx, company, fields):
+        flash(ctx, "warning", ctx.t("messages.company.saved_unverified"))
+    else:
+        flash(ctx, "success", ctx.t("messages.company.saved"))
 
     return back(ctx)
 

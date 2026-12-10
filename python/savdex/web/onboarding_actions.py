@@ -40,6 +40,7 @@ from savdex.web.company_profile_actions import (
     _create,
     _tin,
     _unique_tin,
+    mask_free_text,
     normalize_tin,
     not_owner,
 )
@@ -191,6 +192,7 @@ def _complete(ctx: Context, company: dict[str, Any]) -> HttpResponse:
         return invalid(ctx, errors)
 
     fields = validated(data, rules)
+    mask_free_text(fields)
     eloquent.save(
         ctx,
         "companies",

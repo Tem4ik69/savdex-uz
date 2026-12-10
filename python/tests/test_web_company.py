@@ -496,3 +496,28 @@ def test_пинфл_человека_не_виден(сайт):
     # Поиск по номеру физлица и фрилансера не находит
     каталог = страница(открыть(сайт, f"/companies?q={пинфл}")["body"])["props"]
     assert каталог["companies"]["data"] == []
+
+
+def test_сайт_без_чужих_контактов(сайт):
+    """Сайт виден всем, а его подпись, контактное лицо и ссылка на мессенджер — нет."""
+    новая(slug="site-only", name="Сайт и чат", website="https://t.me/site_chat")
+    [(номер,)] = sql("select id from companies where slug = 'site-only'")
+
+    for i, значение in enumerate(("https://site-only.uz", "https://t.me/site_chat")):
+        sql(
+            "insert into company_contacts (company_id, type, value, label, contact_person, "
+            "is_primary, is_public, sort_order, created_at, updated_at) "
+            "values (%s, 'website', %s, 'Пишите сюда', 'Азиз', false, true, %s, now(), now())",
+            [номер, значение, i],
+        )
+
+    д = открыть(сайт, "/company/site-only")
+    props = страница(д["body"])["props"]
+
+    assert props["company"]["website"] is None
+    assert [(c["locked"], c["label"], c["contact_person"]) for c in props["contacts"]] == [
+        (False, None, None),
+        (True, None, None),
+    ]
+    assert props["contacts"][0]["value"] == "https://site-only.uz"
+    assert "site_chat" not in д["body"] and "Пишите сюда" not in д["body"]

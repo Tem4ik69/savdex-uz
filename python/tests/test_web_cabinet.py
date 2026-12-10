@@ -947,11 +947,26 @@ def test_мои_контакты(сайт, query, filters, компании):
     assert (props["filters"]["q"], props["filters"]["status"]) == filters
     assert [c["company"]["name"] for c in contacts] == компании
 
-    # Открытые контакты — все: публичные и нет, телефоны и почты
+    # Открытые контакты — только публичные: скрытую компанией почту не показываем
     for c in contacts:
         if c["company"]["name"] == "Поставщик 1":
             assert c["phones"] == ["+998900000001", "+998710000001"]
-            assert c["emails"] == ["p1@x.uz"] and c["status_label"] == "Сделка"
+            assert c["emails"] == [] and c["status_label"] == "Сделка"
+
+
+def test_мои_контакты_заблокированной_компании(сайт):
+    """Компания невидима на сайте — и в раскрытых её контактов нет; запись остаётся."""
+    _раскрытия()
+    sql("update companies set status = 'blocked' where name = 'Поставщик 1'")
+
+    try:
+        _, стр = зайти(сайт, "/cabinet/contacts?status=deal", владелец(сайт))
+    finally:
+        sql("update companies set status = 'active' where name = 'Поставщик 1'")
+
+    [c] = стр["props"]["contacts"]
+    assert c["company"]["name"] == "Поставщик 1"
+    assert c["phones"] == [] and c["emails"] == []
 
 
 def test_мои_контакты_статусы_на_языке_страницы(сайт):
