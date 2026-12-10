@@ -20,11 +20,14 @@
 (contact_mask.clean_old), а что ещё скрыл бы сайт — в счёте «посмотреть
 вручную» и остаётся как есть.
 
-Машинный перевод, в котором после чистки остался контакт, удаляется:
-фоновый перевод (translation_jobs) сделает его заново по очищенному
-тексту, а до того страница показывает оригинал. Так — только название и
-описание: условия фоновый перевод не переводит, а переводы загруженного
-из книги (source = import) писал человек.
+Перевод, в котором после чистки похожего на контакт больше, чем в
+оригинале, удаляется: фоновый перевод (translation_jobs) сделает его заново
+по очищенному тексту, а до того страница показывает оригинал. Удаляется
+только то, что он вернёт: языки TARGETS у названия и описания (русский — у
+названия не по-русски), когда перевод включён. Загруженное из книги
+(source = import) писал человек — не удаляется. Перевод, внесённый вручную
+в админке, по базе от машинного не отличить: записи, которые теряют язык, —
+отдельной строкой отчёта.
 
 Запись — по одной: строка перечитывается под замком и меняется целиком
 вместе с поиском. Прервали — готовое остаётся готовым, второй запуск
@@ -53,8 +56,10 @@ from typing import Any
 
 from django.db import DatabaseError, connection, transaction
 
-from savdex.contact_mask import MASK, clean_old, mask_contacts, mask_spec, slug_has_phone
+from savdex.contact_mask import MASK, clean_old, doubts, mask_contacts, mask_spec, slug_has_phone
 from savdex.guards import allowed_writes
+from savdex.translation_jobs import needs_russian
+from savdex.translator import TARGETS, enabled
 from savdex.web import specs
 from savdex.web.companies import website_ok
 from savdex.web.company_profile_actions import _search_text as company_search_text
@@ -88,6 +93,8 @@ class Plan:
     doubtful: bool = False
     #: В адресе страницы — номер из прежнего названия
     slug: bool = False
+    #: Языки, перевод на которые удаляется
+    dropped: set[str] = field(default_factory=set)
 
     def text(self, row: Row, column: str, site: Callable[[str], str] = mask_contacts) -> None:
         """Столбец с текстом."""
@@ -101,7 +108,7 @@ class Plan:
         if new != old:
             self.changes[column] = new
 
-        self.doubtful |= site(new) != new
+        self.doubtful |= doubts(new, site) > 0
 
     def translations(self, row: Row, column: str) -> None:
         """Столбец {язык: перевод} текста из column."""
@@ -109,12 +116,12 @@ class Plan:
 
         if not isinstance(old, dict):
             # Не переводы: не трогать, но контакт в них человеку показать
-            self.doubtful |= old is not None and mask_contacts(str(old)) != str(old)
+            self.doubtful |= old is not None and doubts(str(old)) > 0
 
             return
 
-        machine = column in _MACHINE and row["source"] != "import"
         original = str(self.changes.get(column, row[column]) or "")
+        redo = _redone(column, original) if row["source"] != "import" else ()
         new: Row = {}
 
         for locale, value in old.items():
@@ -124,20 +131,30 @@ class Plan:
                 continue
 
             cleaned = clean_old(value)
-            left = mask_contacts(cleaned) != cleaned
-            fewer = cleaned.count(MASK) < original.count(MASK)
+            more = doubts(cleaned) > doubts(original)
 
-            # В переводе остался контакт, скрытый в оригинале: язык — заново.
-            # Оригинал скрыт раньше — это перевод старого текста, вернувшийся
-            # во время чистки
-            if machine and ((column in self.changes and (left or fewer)) or (left and fewer)):
+            # Оригинал скрыт раньше, а след в переводе не скрыт — вернулся
+            # перевод старого текста, начатый до чистки
+            stale = column in self.changes or cleaned.count(MASK) < original.count(MASK)
+
+            if locale in redo and more and stale:
+                self.dropped.add(locale)
+
                 continue
 
             new[locale] = cleaned
-            self.doubtful |= left
+            self.doubtful |= doubts(cleaned) > 0
 
         if new != old:
             self.changes[f"{column}_i18n"] = new or None
+
+
+def _redone(column: str, original: str) -> tuple[str, ...]:
+    """Языки, которые фоновый перевод сделает заново (translation_jobs.CATCHUP)."""
+    if column not in _MACHINE or not enabled():
+        return ()
+
+    return (*TARGETS, "ru") if column == "title" and needs_russian(original) else TARGETS
 
 
 @dataclass(frozen=True)
@@ -162,6 +179,8 @@ class Report:
     fields: Counter[str] = field(default_factory=Counter)
     doubtful: list[int] = field(default_factory=list)
     slugs: list[int] = field(default_factory=list)
+    #: Номер записи → языки, которые она теряет до нового перевода
+    dropped: dict[int, list[str]] = field(default_factory=dict)
     #: Номера строк таблицы, которые база не дала записать
     failed: list[int] = field(default_factory=list)
 
@@ -333,10 +352,19 @@ def _write(part: Part, row_id: int) -> Plan:
         return plan
 
 
+def _storable(value: Any) -> Any:  # noqa: ANN401
+    """Половинка эмодзи из «\\ud83d» и нулевой знак: база такой текст не примет."""
+    if not isinstance(value, str):
+        return value
+
+    return value.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+
+
 def _update(table: str, row_id: int, changes: Row) -> None:
     sets = ", ".join(f"{column} = %s" for column in changes)
     values = [
-        json.dumps(v, ensure_ascii=False) if isinstance(v, dict) else v for v in changes.values()
+        _storable(json.dumps(v, ensure_ascii=False) if isinstance(v, dict) else v)
+        for v in changes.values()
     ]
 
     with allowed_writes(table), connection.cursor() as cursor:
@@ -360,6 +388,9 @@ def _pass(part: Part, apply: bool) -> Report:
         if plan.changes:
             report.changed.append(number)
             report.fields.update(plan.changes.keys())
+
+        if plan.dropped:
+            report.dropped[number] = sorted(plan.dropped)
 
         if plan.doubtful:
             report.doubtful.append(number)

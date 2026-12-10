@@ -85,6 +85,16 @@ class Command(BaseCommand):
                 if ids:
                     self.stdout.write(f"  {_WHOSE[key]}: {_numbers(report.doubtful)}")
 
+            if report.dropped:
+                self.stdout.write(
+                    "  без перевода на часть языков, пока его не сделает заново фоновый "
+                    f"перевод (внесённый вручную не отличить) — {len(report.dropped)}"
+                )
+
+                if ids:
+                    languages = (f"{i} ({', '.join(v)})" for i, v in report.dropped.items())
+                    self.stdout.write(f"  {_WHOSE[key]}: {', '.join(languages)}")
+
             if report.slugs:
                 self.stdout.write(
                     "  в адресе страницы похоже на телефон (адрес не меняется) — "
