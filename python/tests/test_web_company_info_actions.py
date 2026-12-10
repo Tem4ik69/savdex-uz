@@ -271,6 +271,34 @@ def test_сохранение(сайт, body, настройка, статус, 
     assert [j[:2] for j in журнал] == ([("updated", "companies")] if "admin" in настройка else [])
 
 
+def test_прежнее_название_с_доменом_не_смена(сайт):
+    """«Texno.uz LLC» не меняли: название и проверка на месте, запрета на полгода нет."""
+
+    def подготовка() -> None:
+        сброс()()
+        sql(
+            "update companies set name = 'Texno.uz LLC', verification_level = 2 where slug = 'mine'"
+        )
+
+    итог = отправить(
+        сайт,
+        "/cabinet/settings/company-info",
+        подготовка,
+        lambda: sql(
+            "select name, verification_level, founded_year, profile_changed_at is null "
+            "from companies where slug = 'mine'"
+        ),
+        uid=учётка(ПОЧТА, company_id=_компания()),
+        body={"name": "Texno.uz LLC", "founded_year": 2010},
+        method="PATCH",
+        headers=JSON,
+    )
+    sql("update companies set verification_level = 0 where slug = 'mine'")
+
+    assert итог["ответ"]["status"] == 200
+    assert итог["база"] == [("Texno.uz LLC", 2, 2010, True)]
+
+
 @pytest.mark.parametrize(
     ("было", "body", "уровень", "снята"),
     [
