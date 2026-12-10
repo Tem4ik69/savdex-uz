@@ -93,6 +93,7 @@ def вход(
     payload: dict[str, Any] | None = None,
     cookies: dict[str, str] | None = None,
     env: dict[str, str] | None = None,
+    ip: str | None = None,
 ) -> dict[str, Any]:
     """Форма Django: ответ, новая сессия из куки ответа, кука «запомнить» и база."""
     подготовка()
@@ -101,7 +102,12 @@ def вход(
         сайт,
         path,
         {СЕССИЯ: кука(СЕССИЯ, SID), **(cookies or {})},
-        {**inertia(), "Referer": сайт + "/login", "User-Agent": "savdex-parity"},
+        {
+            **inertia(),
+            "Referer": сайт + "/login",
+            "User-Agent": "savdex-parity",
+            **({"X-Forwarded-For": ip} if ip else {}),
+        },
         method="POST",
         env=env,
         body=json.dumps(body),
@@ -286,6 +292,37 @@ def test_разблокировка_от_самой_ранней_неудачи(
     итог = вход(сайт, "/login", подготовка, body=ВЕРНО)
 
     assert ошибки(итог)["email"][0].startswith(МНОГО + "1 мин.")
+
+
+@pytest.mark.parametrize(
+    ("адрес_входа", "пускает"),
+    [
+        # Другой адрес той же сети /64 — тот же посетитель
+        ("2a05:45c0:1:2:ffff::9", False),
+        ("2a05:45c0:1:3::1", True),
+        ("198.51.100.4", True),
+    ],
+)
+def test_попытки_входа_с_ipv6_по_сети(сайт, адрес_входа, пускает):
+    def подготовка() -> None:
+        сброс()()
+
+        for n in range(5):
+            sql(
+                "insert into login_attempts (email, ip, successful, created_at) "
+                "values (%s, %s, false, now() - interval '90 seconds')",
+                [ПОЧТА, f"2a05:45c0:1:2::{n + 1}"],
+            )
+
+    итог = вход(сайт, "/login", подготовка, body=ВЕРНО, ip=адрес_входа)
+    [(uid,)] = sql("select id from users where email = %s", [ПОЧТА])
+
+    if пускает:
+        assert вошёл(итог, uid)
+        # В строке — полный адрес
+        assert итог["db"]["attempts"][-1][:3] == (ПОЧТА, адрес_входа, True)
+    else:
+        assert ошибки(итог)["email"][0].startswith(МНОГО)
 
 
 ПО_ТЕЛЕФОНУ = {"phone": "+998 90 111-22-33", "phone_verified_at": "2026-09-01 10:00:00"}

@@ -27,7 +27,7 @@ from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 
 from savdex import laravel_cache
-from savdex.audit import client_ip
+from savdex.audit import client_ip, client_network, network
 from savdex.guards import allowed_writes
 from savdex.web import analytics, captcha, eloquent, guard, locales, sms, throttle
 from savdex.web.actions import form
@@ -49,11 +49,22 @@ ACCOUNT_MAX_ATTEMPTS = 20
 
 
 class LoginThrottle:
-    """Неудачные попытки входа по связке почта + IP — в таблице login_attempts."""
+    """
+    Неудачные попытки входа по связке почта + IP — в таблице login_attempts.
+    Адрес в строке полный, а счёт у IPv6 — по сети /64 (audit.network).
+    """
 
     def __init__(self, email: str, ip: str) -> None:
         self.email = email
         self.ip = ip
+        net = network(ip)
+        # Условие на столбец ip и его параметр; CASE — чтобы к inet
+        # приводились только адреса IPv6
+        self._here, self._net = (
+            ("case when strpos(ip, ':') > 0 then ip::inet <<= %s::inet else false end", net)
+            if "/" in net
+            else ("ip = %s", ip)
+        )
 
     def _since(self) -> datetime:
         return eloquent.now() - timedelta(minutes=WINDOW_MINUTES)
@@ -61,9 +72,9 @@ class LoginThrottle:
     def failed_attempts(self) -> int:
         with connection.cursor() as cursor:
             cursor.execute(
-                "select count(*) from login_attempts where email = %s and ip = %s "
+                f"select count(*) from login_attempts where email = %s and {self._here} "
                 "and successful = false and created_at >= %s",
-                [self.email, self.ip, _stamp(self._since())],
+                [self.email, self._net, _stamp(self._since())],
             )
             return int(cursor.fetchone()[0])
 
@@ -98,10 +109,10 @@ class LoginThrottle:
 
         with connection.cursor() as cursor:
             cursor.execute(
-                "select created_at from login_attempts where email = %s and ip = %s "
+                f"select created_at from login_attempts where email = %s and {self._here} "
                 "and successful = false and created_at >= %s "
                 "order by created_at desc offset %s limit 1",
-                [self.email, self.ip, _stamp(self._since()), MAX_ATTEMPTS - 1],
+                [self.email, self._net, _stamp(self._since()), MAX_ATTEMPTS - 1],
             )
             row = cursor.fetchone()
 
@@ -132,8 +143,9 @@ class LoginThrottle:
 
         with allowed_writes("login_attempts"), connection.cursor() as cursor:
             cursor.execute(
-                "delete from login_attempts where email = %s and ip = %s and successful = false",
-                [self.email, self.ip],
+                f"delete from login_attempts where email = %s and {self._here} "
+                "and successful = false",
+                [self.email, self._net],
             )
 
 
@@ -604,7 +616,7 @@ def register(request: HttpRequest) -> HttpResponse:
         return invalid(ctx, errors)
 
     # Созданные аккаунты с одного адреса сети — не больше MAX_PER_HOUR в час
-    limit = "register:" + (client_ip(ctx.request) or "")
+    limit = "register:" + client_network(ctx.request)
     counted = laravel_cache.is_file_store()
 
     if counted and throttle.too_many(limit, MAX_REGISTRATIONS_PER_HOUR):

@@ -57,7 +57,7 @@ PROMO_ATTEMPTS = 10
 def _promo(ctx: Any, raw: str) -> tuple[dict[str, Any] | None, str | None]:  # noqa: ANN401
     """PageController::pricingPromo: код и цена по нему — или причина отказа."""
     from savdex import laravel_cache
-    from savdex.audit import client_ip
+    from savdex.audit import client_network
     from savdex.web import orders, throttle
 
     code = raw.strip(" \t\n\r\0\x0b")
@@ -65,7 +65,7 @@ def _promo(ctx: Any, raw: str) -> tuple[dict[str, Any] | None, str | None]:  # n
     if code == "":
         return None, None
 
-    key = "pricing-promo:" + (client_ip(ctx.request) or "")
+    key = "pricing-promo:" + client_network(ctx.request)
     counted = laravel_cache.is_file_store()
 
     if counted and throttle.too_many(key, PROMO_ATTEMPTS):

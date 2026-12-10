@@ -22,7 +22,7 @@ import hashlib
 import re
 
 from savdex import laravel_cache
-from savdex.audit import client_ip
+from savdex.audit import client_network
 from savdex.web.request import CRAWLERS
 from savdex.web.shared import Context
 from savdex.web.throttle import hit, too_many
@@ -51,7 +51,7 @@ def _who(ctx: Context) -> str:
     if ctx.visitor.user_id is not None:
         raw = f"u:{ctx.visitor.user_id}"
     else:
-        raw = f"ip:{client_ip(ctx.request) or ''}"
+        raw = f"ip:{client_network(ctx.request)}"
 
     return hashlib.sha1(raw.encode()).hexdigest()
 

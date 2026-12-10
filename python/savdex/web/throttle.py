@@ -4,7 +4,8 @@ RateLimiter), с общим счётчиком.
 
 Laravel считает запросы одного посетителя в файловом кэше (на боевом
 CACHE_STORE=file, та же служба): ключ — sha1 номера пользователя или,
-у гостя, sha1(«домен маршрута|IP»). Маршрут в ключ не входит, так что
+у гостя, sha1(«домен маршрута|IP»); у IPv6 вместо адреса — сеть /64
+(audit.network). Маршрут в ключ не входит, так что
 у адресов с throttle без приставки счётчик один — и у Django тоже должен
 быть тот же, иначе половина сайта на Django удваивала бы лимит. У форм
 кабинета и входа приставка своя (throttle:N,M,prefix, forms.action) —
@@ -28,7 +29,7 @@ from dataclasses import replace
 from django.http import HttpRequest, HttpResponse
 
 from savdex import laravel_cache
-from savdex.audit import client_ip
+from savdex.audit import client_network
 from savdex.web import locales
 from savdex.web.request import context
 from savdex.web.shared import Context
@@ -42,9 +43,7 @@ def signature(ctx: Context, domain: str = "") -> str:
     if ctx.visitor.user_id is not None:
         return hashlib.sha1(str(ctx.visitor.user_id).encode()).hexdigest()
 
-    ip = client_ip(ctx.request) or ""
-
-    return hashlib.sha1(f"{domain}|{ip}".encode()).hexdigest()
+    return hashlib.sha1(f"{domain}|{client_network(ctx.request)}".encode()).hexdigest()
 
 
 def attempts(key: str) -> int:
