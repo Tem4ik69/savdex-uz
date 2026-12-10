@@ -16,6 +16,7 @@ users).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -24,7 +25,7 @@ from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
 
 from savdex import audit
-from savdex.contact_mask import mask_fields
+from savdex.contact_mask import MASK, mask_fields, replace_contacts
 from savdex.guards import allowed_writes
 from savdex.tenders.slug import slugify
 from savdex.web import analytics, eloquent, ui
@@ -74,6 +75,32 @@ FREE_TEXT = ("name", "description", "custom_category")
 def mask_free_text(fields: dict[str, Any]) -> None:
     """Контакты в названии, описании и своей категории компании — «[•••]» (на месте)."""
     mask_fields(fields, FREE_TEXT)
+
+
+#: Домен в названии — «Texno.uz LLC»: сайт без пути. Не номер через точки
+#: и не ссылка на канал («texno.t.me»)
+_DOMAIN = re.compile(r"(?!www\.)(?!.*\bt\.me$)(?:[\w-]+\.)+[a-z]{2,}", re.I)
+
+
+def mask_changed_text(fields: dict[str, Any], company: dict[str, Any] | None) -> None:
+    """
+    mask_free_text для правки компании. Название, которое не меняли,
+    остаётся с доменом: иначе «Texno.uz LLC» при любом сохранении
+    становилось «[•••] LLC» и теряло проверку. Телефон, почта и ссылка на
+    мессенджер скрываются и в нём.
+    """
+    name = fields.get("name")
+    kept = (
+        company is not None
+        and isinstance(name, str)
+        and _profile_value("name", name) == _profile_value("name", company.get("name"))
+    )
+    mask_free_text(fields)
+
+    if kept:
+        fields["name"] = replace_contacts(
+            str(name), lambda found: found if _DOMAIN.fullmatch(found) else MASK
+        )
 
 
 #: Физлицо и фрилансер: ограничений на смену сведений нет
@@ -508,7 +535,7 @@ def update(request: HttpRequest) -> HttpResponse:
         return invalid(ctx, errors)
 
     fields = validated(data, rules)
-    mask_free_text(fields)
+    mask_changed_text(fields, company)
 
     # Пустое в обязательных колонках — без изменений (у новой — умолчание),
     # иначе запись падала с 500

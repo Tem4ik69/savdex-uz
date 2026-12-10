@@ -207,6 +207,40 @@ def test_контакты_в_описании_за_раскрытием(сайт
     assert итог["база"] == [("Цемент оптом. Звоните [•••], [•••]",)]
 
 
+@pytest.mark.parametrize(
+    ("было", "стало", "уровень"),
+    [
+        # Название не меняли: домен в нём — не контакт, проверка на месте
+        ("Texno.uz LLC", "Texno.uz LLC", 2),
+        # Телефон, почта и ссылка на мессенджер скрываются и в прежнем
+        ("Texno 90 123 45 67", "Texno [•••]", 0),
+        ("Texno sale@texno.uz", "Texno [•••]", 0),
+        ("Texno t.me/texno", "Texno [•••]", 0),
+        ("Texno texno.t.me", "Texno [•••]", 0),
+        ("Texno 90.123.45.67", "Texno [•••]", 0),
+        ("Texno 901234567.uz", "Texno [•••].uz", 0),
+    ],
+)
+def test_прежнее_название_с_доменом_не_портится(сайт, было, стало, уровень):
+    def подготовка() -> None:
+        сброс()()
+        sql("update companies set name = %s, verification_level = 2 where slug = 'mine'", [было])
+
+    итог = отправить(
+        сайт,
+        "/cabinet/company",
+        подготовка,
+        lambda: sql("select name, verification_level from companies where slug = 'mine'"),
+        uid=учётка("owner@savdex.uz"),
+        body={**ВЕРНО, "name": было, "description": "Цемент оптом"},
+        method="PATCH",
+        headers=inertia(),
+    )
+    sql("update companies set verification_level = 0 where slug = 'mine'")
+
+    assert итог["база"] == [(стало, уровень)]
+
+
 def test_контакты_в_своей_категории_и_сайте(сайт):
     """Своя категория — без контактов, как описание; «Сайт» — не ссылка на мессенджер."""
 
