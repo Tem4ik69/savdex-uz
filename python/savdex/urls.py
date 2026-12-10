@@ -84,7 +84,7 @@ def up(request: HttpRequest) -> HttpResponse:
 urlpatterns = [
     path("up", up),
     path("py/up", up),
-    # Пропуск из Laravel (savdex/bridge.py) — пункты меню оставшегося Filament
+    # Бывший вход по пропуску из Laravel — на страницу входа
     path("py/login", adminpanel.login),
     path("py/logout", adminpanel.logout),
     # Вход и выход админки (шаг 67): раньше разделов Django — свои виды,

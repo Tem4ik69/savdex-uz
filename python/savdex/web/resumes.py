@@ -25,9 +25,9 @@ from savdex.web import inertia, paginator, search_text
 from savdex.web.directory import _TRIM, _named
 from savdex.web.home import _utc
 from savdex.web.phpquery import laravel_input, php_int, text
-from savdex.web.request import context
 from savdex.web.seo import Seo, _limit
 from savdex.web.shared import Context, public_url
+from savdex.web.throttle import throttled
 
 PER_PAGE = 20
 
@@ -178,12 +178,12 @@ def _cities(locale: str) -> list[dict[str, Any]]:
 
 
 def index(request: HttpRequest) -> HttpResponse:
+    """/resumes: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, _index, "resumes")
+
+
+def _index(ctx: Context) -> HttpResponse:
     """ResumeController::index."""
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
-
     query = laravel_input(ctx.query)
 
     def string(key: str) -> str:
@@ -330,13 +330,13 @@ def count_view(ctx: Context, table: str, row_id: int) -> bool:
 
 
 def show(request: HttpRequest, slug: str) -> HttpResponse:
+    """/resume/<адрес>: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, lambda ctx: _show(ctx, slug), "resumes")
+
+
+def _show(ctx: Context, slug: str) -> HttpResponse:
     """ResumeController::show; просмотр не владельца — +1 к счётчику."""
     from savdex.web.views import not_found
-
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
 
     select = (
         "select r.*, u.name as user_name from resumes r "

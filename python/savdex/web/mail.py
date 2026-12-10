@@ -39,6 +39,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 
+from savdex.masking import masked
 from savdex.web import locales
 
 log = logging.getLogger("savdex.mail")
@@ -237,7 +238,7 @@ def send(
     повторяла бы его каждый проход.
     """
     if undeliverable(to) and mailer(prefix) == "smtp":
-        log.info("Письмо на %s не отправляется: адрес-заглушка", to)
+        log.info("Письмо на %s не отправляется: адрес-заглушка", masked(to))
 
         return True
 
@@ -290,8 +291,15 @@ def _send_via(
 
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(message.message().as_string() + "\n")
-    except Exception:
-        log.exception("Письмо на %s не отправлено (%s)", to, prefix)
+    except Exception as error:
+        # Без трассировки: почтовик повторяет в тексте ошибки адрес получателя
+        log.error(
+            "Письмо на %s не отправлено (%s): %s: %s",
+            masked(to),
+            prefix,
+            type(error).__name__,
+            masked(error),
+        )
 
         return False
 
