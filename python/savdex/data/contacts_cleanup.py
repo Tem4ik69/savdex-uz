@@ -7,7 +7,8 @@
 
 - объявления: название, описание, условия доставки и оплаты, единица
   измерения и переводы первых четырёх;
-- значения полей раздела со свободным вводом (строка, текст, число);
+- значения полей раздела со свободным вводом, в том числе полей, которых
+  у нынешнего раздела уже нет: карточка показывает и их;
 - детали товара (spec_*) со свободным вводом;
 - компании: название, описание и своя категория;
 - ответы компаний на отзывы;
@@ -15,20 +16,28 @@
   ссылку на мессенджер), — становится скрытым (is_public = false):
   владелец увидит его в «Моих контактах» и поправит, данные не теряются.
 
-Чистка осторожнее сайта (contact_mask.clean_old_*): владельца рядом нет, и
-вернуть испорченное некому. Она не трогает текст, который сайт сохранил бы
-как есть, а из остального прячет только явный контакт: «Texno.uz LLC»,
-ИНН, артикулы, суммы и размеры остаются. Что сайт скрыл бы, а чистка
-оставила, — в счёте «посмотреть вручную».
+Отмены нет, поэтому скрывается только однозначный контакт
+(contact_mask.clean_old), а что ещё скрыл бы сайт — в счёте «посмотреть
+вручную» и остаётся как есть.
+
+Машинный перевод, в котором после чистки остался контакт, удаляется:
+фоновый перевод (translation_jobs) сделает его заново по очищенному
+тексту, а до того страница показывает оригинал. Так — только название и
+описание: условия фоновый перевод не переводит, а переводы загруженного
+из книги (source = import) писал человек.
 
 Запись — по одной: строка перечитывается под замком и меняется целиком
 вместе с поиском. Прервали — готовое остаётся готовым, второй запуск
 доделает остальное. Правка владельца, пришедшая во время чистки, не
-теряется.
+теряется. Ошибка базы — только таблица и номер: в её тексте бывает сама
+строка.
 
 updated_at не трогаем: это не правка владельца (порядок «Моих
 объявлений», lastmod карты сайта). Отчёт — числа и номера записей, без
 самих текстов: журналы видны многим.
+
+Адреса страниц не меняются: сайт при правке названия их тоже не меняет.
+Сколько адресов с номером из прежнего названия — в отчёте.
 
 manage.py contacts_cleanup — посчитать; --apply — записать. На боевом —
 только после релиза и свежей копии базы.
@@ -42,16 +51,9 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 
-from savdex.contact_mask import (
-    clean_old_spec,
-    clean_old_text,
-    clean_old_value,
-    mask_contacts,
-    mask_spec,
-    own_domains,
-)
+from savdex.contact_mask import MASK, clean_old, mask_contacts, mask_spec, slug_has_phone
 from savdex.guards import allowed_writes
 from savdex.web import specs
 from savdex.web.companies import website_ok
@@ -63,6 +65,8 @@ BATCH = 500
 
 #: Связный текст объявления и его машинные переводы
 _LISTING_TEXT = ("title", "description", "delivery_terms", "payment_terms")
+#: Из них переводит сайт сам (translation_jobs.translate_listing)
+_MACHINE = ("title", "description")
 _LISTING_I18N = tuple(f"{column}_i18n" for column in _LISTING_TEXT)
 
 #: Ширина строковых столбцов: «[•••]» на знак длиннее самой короткой ссылки
@@ -71,38 +75,69 @@ _LENGTH = {"title": 255, "unit": 255, "value": 255, "name": 255, "custom_categor
 Row = dict[str, Any]
 
 
+class CleanupError(Exception):
+    """База отказала: только где, без её текста — в нём бывают данные строки."""
+
+
 @dataclass
 class Plan:
     """Что сделать со строкой."""
 
     changes: Row = field(default_factory=dict)
-    #: Столбцы, где остался текст, который сайт при сохранении скрыл бы
-    doubtful: list[str] = field(default_factory=list)
+    #: Остался текст, который сайт при сохранении скрыл бы
+    doubtful: bool = False
+    #: В адресе страницы — номер из прежнего названия
+    slug: bool = False
 
-    def text(
-        self,
-        row: Row,
-        column: str,
-        clean: Callable[[str], str],
-        site: Callable[[str], str] = mask_contacts,
-    ) -> None:
-        """Столбец с текстом или переводом {язык: текст}."""
-        old = _parsed(row[column]) if column in _LISTING_I18N else row[column]
+    def text(self, row: Row, column: str, site: Callable[[str], str] = mask_contacts) -> None:
+        """Столбец с текстом."""
+        old = row[column]
 
-        if isinstance(old, dict):
-            new: Any = {k: clean(v) if isinstance(v, str) else v for k, v in old.items()}
-            left = any(site(v) != v for v in new.values() if isinstance(v, str))
-        elif isinstance(old, str):
-            new = clean(old)[: _LENGTH.get(column)]
-            left = site(new) != new
-        else:
+        if not isinstance(old, str):
             return
+
+        new = clean_old(old, site)[: _LENGTH.get(column)]
 
         if new != old:
             self.changes[column] = new
 
-        if left:
-            self.doubtful.append(column)
+        self.doubtful |= site(new) != new
+
+    def translations(self, row: Row, column: str) -> None:
+        """Столбец {язык: перевод} текста из column."""
+        old = _parsed(row[f"{column}_i18n"])
+
+        if not isinstance(old, dict):
+            # Не переводы: не трогать, но контакт в них человеку показать
+            self.doubtful |= old is not None and mask_contacts(str(old)) != str(old)
+
+            return
+
+        machine = column in _MACHINE and row["source"] != "import"
+        original = str(self.changes.get(column, row[column]) or "")
+        new: Row = {}
+
+        for locale, value in old.items():
+            if not isinstance(value, str):
+                new[locale] = value
+
+                continue
+
+            cleaned = clean_old(value)
+            left = mask_contacts(cleaned) != cleaned
+            fewer = cleaned.count(MASK) < original.count(MASK)
+
+            # В переводе остался контакт, скрытый в оригинале: язык — заново.
+            # Оригинал скрыт раньше — это перевод старого текста, вернувшийся
+            # во время чистки
+            if machine and ((column in self.changes and (left or fewer)) or (left and fewer)):
+                continue
+
+            new[locale] = cleaned
+            self.doubtful |= left
+
+        if new != old:
+            self.changes[f"{column}_i18n"] = new or None
 
 
 @dataclass(frozen=True)
@@ -126,25 +161,33 @@ class Report:
     changed: list[int] = field(default_factory=list)
     fields: Counter[str] = field(default_factory=Counter)
     doubtful: list[int] = field(default_factory=list)
+    slugs: list[int] = field(default_factory=list)
+    #: Номера строк таблицы, которые база не дала записать
+    failed: list[int] = field(default_factory=list)
 
 
 def _parsed(value: Any) -> Any:  # noqa: ANN401
     """Столбец json: драйвер отдаёт его то строкой, то уже разобранным."""
-    return json.loads(value) if isinstance(value, str) else value
+    if not isinstance(value, str):
+        return value
+
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
 
 
 # ── Правила по частям ────────────────────────────────────────────────
 
 
 def _listing(row: Row) -> Plan:
-    plan = Plan()
-    # Компания пишет о себе: «Texno.uz — производитель кирпича»
-    own = own_domains(row["company_name"])
+    plan = Plan(slug=slug_has_phone(row["slug"]))
 
-    for column in (*_LISTING_TEXT, *_LISTING_I18N):
-        plan.text(row, column, lambda text: clean_old_text(text, own))
+    for column in _LISTING_TEXT:
+        plan.text(row, column)
+        plan.translations(row, column)
 
-    plan.text(row, "unit", clean_old_value)
+    plan.text(row, "unit")
 
     return plan
 
@@ -157,36 +200,34 @@ def _attribute(row: Row) -> Plan:
     plan = Plan()
 
     if row["key"] in specs.FREE_KEYS:
-        plan.text(row, "value", clean_old_spec, mask_spec)
-    elif row["type"] is not None and not _chosen(row):
-        plan.text(row, "value", clean_old_value)
+        plan.text(row, "value", mask_spec)
+    elif not _chosen(row):
+        plan.text(row, "value")
 
     return plan
 
 
 def _chosen(row: Row) -> bool:
     """Не свободный ввод (wizard_actions._field_value): вариант из списка, флажок, картинка."""
-    return row["type"] in ("boolean", "image") or (
-        row["type"] == "select" and bool(_parsed(row["options"]))
+    return (
+        row["key"].startswith(specs.PREFIX)
+        or row["type"] in ("boolean", "image")
+        or (row["type"] == "select" and bool(_parsed(row["options"])))
     )
 
 
 def _company(row: Row) -> Plan:
-    plan = Plan()
-    own = own_domains(row["name"])
-    # Название пишут и регистрация, и загрузка из файла, и админка — без
-    # скрытия: домен в нём («Texno.uz LLC») сайт разрешает
-    plan.text(row, "name", clean_old_value)
-    plan.text(row, "description", lambda text: clean_old_text(text, own))
-    plan.text(row, "custom_category", clean_old_value)
+    plan = Plan(slug=slug_has_phone(row["slug"]))
+
+    for column in ("name", "description", "custom_category"):
+        plan.text(row, column)
 
     return plan
 
 
 def _reply(row: Row) -> Plan:
     plan = Plan()
-    own = own_domains(row["company_name"])
-    plan.text(row, "reply", lambda text: clean_old_text(text, own))
+    plan.text(row, "reply")
 
     return plan
 
@@ -198,8 +239,10 @@ def _website(row: Row) -> Plan:
 PARTS: dict[str, Part] = {
     "listings": Part(
         "listings",
-        ", ".join(f"t.{c}" for c in ("id", *_LISTING_TEXT, *_LISTING_I18N, "unit"))
-        + ", c.name as company_name from listings t left join companies c on c.id = t.company_id",
+        ", ".join(
+            f"t.{c}" for c in ("id", *_LISTING_TEXT, *_LISTING_I18N, "unit", "source", "slug")
+        )
+        + " from listings t",
         "true",
         _listing,
         _listing_search,
@@ -215,15 +258,14 @@ PARTS: dict[str, Part] = {
     ),
     "companies": Part(
         "companies",
-        "t.id, t.name, t.legal_name, t.description, t.custom_category from companies t",
+        "t.id, t.slug, t.name, t.legal_name, t.description, t.custom_category from companies t",
         "true",
         _company,
         company_search_text,
     ),
     "replies": Part(
         "reviews",
-        "t.id, t.reply, c.name as company_name from reviews t "
-        "left join companies c on c.id = t.company_id",
+        "t.id, t.reply from reviews t",
         "t.reply is not null",
         _reply,
     ),
@@ -252,10 +294,18 @@ def _scan(part: Part) -> Iterator[Row]:
     """Строки части по номеру, пачками."""
     last = 0
 
-    while rows := _select(
-        f"select {part.select} where {part.where} and t.id > %s order by t.id limit %s",
-        [last, BATCH],
-    ):
+    while True:
+        try:
+            rows = _select(
+                f"select {part.select} where {part.where} and t.id > %s order by t.id limit %s",
+                [last, BATCH],
+            )
+        except DatabaseError:
+            raise CleanupError(f"{part.table}: не читается после id {last}") from None
+
+        if not rows:
+            return
+
         yield from rows
         last = int(rows[-1]["id"])
 
@@ -297,17 +347,25 @@ def _pass(part: Part, apply: bool) -> Report:
     report = Report()
 
     for row in _scan(part):
-        plan = part.plan(row)
+        plan, number = part.plan(row), int(row[part.shown])
 
         if apply and plan.changes:
-            plan = _write(part, int(row["id"]))
+            try:
+                plan = _write(part, int(row["id"]))
+            except DatabaseError:
+                report.failed.append(int(row["id"]))
+
+                continue
 
         if plan.changes:
-            report.changed.append(int(row[part.shown]))
+            report.changed.append(number)
             report.fields.update(plan.changes.keys())
 
         if plan.doubtful:
-            report.doubtful.append(int(row[part.shown]))
+            report.doubtful.append(number)
+
+        if plan.slug:
+            report.slugs.append(number)
 
     return report
 
