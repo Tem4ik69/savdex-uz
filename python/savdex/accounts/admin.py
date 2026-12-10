@@ -417,6 +417,8 @@ class UserAdmin(SavdexModelAdmin):
                 [stamp, stamp, user.pk],
             ):
                 user.deleted_at = user.updated_at = stamp
+                # Все входы — прочь: после «Восстановить» старые не оживут
+                editing.end_everywhere(int(user.pk))
                 self.journal(request, "deleted", user)
                 done += 1
 

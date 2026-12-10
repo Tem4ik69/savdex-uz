@@ -222,6 +222,21 @@ def test_пропуск_с_другим_app_key():
     assert json.loads(вывод)[0]["status"] == 403
 
 
+def test_закрытые_входы_закрывают_и_админку():
+    """Вошёл, потом все входы закрыли (editing.end_everywhere) — кука не годится."""
+    uid = _сотрудник("closed@savdex.uz", remember_token="прежний")
+
+    вход, до, _, после = _django(
+        ["login", _пропуск(uid)],
+        ["get", "/py/admin/"],
+        ["sql", f"update users set remember_token = 'новый' where id = {uid}"],
+        ["get", "/py/admin/"],
+    )
+
+    assert вход["status"] == 302 and до["status"] == 200
+    assert после["status"] == 302 and после["location"].startswith("/py/admin/login/?next=")
+
+
 def test_блокировка_действует_сразу():
     """Вошёл, потом заблокировали — следующий же запрос уже не пускает."""
     uid = _сотрудник("later@savdex.uz")

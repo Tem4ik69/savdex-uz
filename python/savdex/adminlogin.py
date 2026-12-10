@@ -127,7 +127,6 @@ def login_page(request: HttpRequest) -> HttpResponse:
         return _page(request, email=email, error=VIA_SITE, status=422)
 
     user = guard.attempt(ctx, email, password)
-    admin = bridge.load_admin(connections["default"], int(user["id"])) if user is not None else None
     must_change = user is not None and bool(user.get("must_change_password"))
 
     # User::canAccessPanel: администратор и активен; с выданным паролем
@@ -139,6 +138,8 @@ def login_page(request: HttpRequest) -> HttpResponse:
 
     store = _session(ctx)
     guard.login(ctx, store, user, bool(data.get("remember")))
+    # После входа: отпечаток — уже с токеном «запомнить меня»
+    admin = bridge.load_admin(connections["default"], int(user["id"]))
     throttle.record_success(_agent(request))
     store.migrate()
 
