@@ -76,3 +76,26 @@ def test_тревоги_pr_без_секретов():
 @pytest.mark.parametrize("имя", ["staging.yml", "preview.yml"])
 def test_с_тестового_на_боевые_не_ходят(имя):
     assert "PROD_" not in _текст(имя)
+
+
+@pytest.mark.parametrize(("имя", "задача"), [("staging.yml", "deploy"), ("preview.yml", "preview")])
+def test_ключ_тестового_в_своём_окружении_с_основной_ветки(имя, задача):
+    задачи = _задачи(_текст(имя))
+    текст = задачи[задача]
+
+    assert _окружение(текст) == "staging"
+    # Иначе GitHub сам записал бы «выкладку» staging с чужим коммитом, а по
+    # последней такой записи prod.yml выбирает кандидата
+    assert "    environment:\n      name: staging\n      deployment: false\n" in текст
+    assert f"github.ref == '{MAIN}'" in текст.split("\n    runs-on:", 1)[0]
+    # Прежний общий ключ — только пока своего нет
+    assert "secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY" in текст
+    # Остальным задачам ключ не нужен
+    for название, другая in задачи.items():
+        assert название == задача or "secrets." not in другая
+
+
+def test_тестовый_выкладывает_только_слитое():
+    текст = _задачи(_текст("staging.yml"))["deploy"]
+
+    assert 0 < текст.index("merge-base --is-ancestor HEAD origin/main") < текст.index("SSH_KEY:")

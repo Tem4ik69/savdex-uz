@@ -105,9 +105,10 @@ SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-у�
 - прошла — коммит становится **кандидатом в релиз**: запись в GitHub →
   Environments → staging (Deployments API), со ссылкой на запуск. На
   боевые машины выкладывается кандидат («Боевые машины → Выкладка»);
-- вручную (Actions → staging → Run workflow) — любая ветка. Кандидатом
-  такая выкладка не считается, а следующее слияние её заменит.
-  Посмотреть ветку до слияния, не трогая тестовый, — превью (ниже);
+- вручную (Actions → staging → Run workflow) — только основная ветка:
+  ещё раз последний коммит или прежний (поле «ref»). Кандидатом такая
+  выкладка не считается, а следующее слияние её заменит. Не слитую ветку
+  тестовый не выкладывает — её показывает превью (ниже);
 - один раз — подготовка чистой машины (галочка «bootstrap»,
   [server/bootstrap.sh](server/bootstrap.sh)): обновления, Docker,
   файрвол, SSH только по ключу, пользователь `deploy`.
@@ -150,8 +151,8 @@ SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-у�
 `preview.savdex.uz` — ветка до слияния: посмотреть, что сделано, и
 решить, сливать ли. Тестовый при этом не меняется.
 
-**Как:** Actions → **preview** → Run workflow, имя ветки — в поле
-«ref» ([.github/workflows/preview.yml](../.github/workflows/preview.yml)).
+**Как:** Actions → **preview** → Run workflow; «Use workflow from» —
+оставить `main`, имя ветки — в поле «ref» ([.github/workflows/preview.yml](../.github/workflows/preview.yml)).
 Минут через 5–10 (сборка образа) ветка открывается на
 `https://preview.savdex.uz` — с тем же паролем, что тестовый. Удачное
 превью — запись в GitHub (Environments → preview), на странице PR этой
@@ -200,17 +201,19 @@ SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-у�
 
 ## Что нужно один раз
 
-1. **Ключ для выкладки.** На своём компьютере (PowerShell или терминал):
-   `ssh-keygen -t ed25519 -C savdex-deploy -f savdex-deploy` — без пароля
-   на ключ. Получатся два файла: `savdex-deploy` (закрытый) и
-   `savdex-deploy.pub` (открытый).
+1. **Ключ для выкладки на тестовый.** На своём компьютере (PowerShell или
+   терминал): `ssh-keygen -t ed25519 -C savdex-staging -f savdex-staging`
+   — без пароля на ключ. Получатся два файла: `savdex-staging` (закрытый)
+   и `savdex-staging.pub` (открытый). У боевых машин ключ свой —
+   `savdex-deploy`, так же.
 2. **Машина в UzCloud:** Ubuntu 24.04, 2 vCPU, 4 ГБ, диск 25 ГБ,
    публичный IP, открытые порты 22, 80, 443; при создании — открытый
-   ключ `savdex-deploy.pub`.
+   ключ `savdex-staging.pub`.
 3. **DNS у Ahost:** A-записи `staging`, `preview` и `market.staging`
    (маркетплейс на тестовом) → IP машины.
 4. **GitHub → Settings → Secrets and variables → Actions:**
-   - секрет `DEPLOY_SSH_KEY` — содержимое файла `savdex-deploy` целиком;
+   - ключ — секретом `STAGING_SSH_KEY` в окружении `staging`, содержимое
+     файла `savdex-staging` целиком (раздел «Ключи SSH» ниже);
    - секрет `STAGING_PASSWORD` — пароль на тестовый сайт (логин `savdex`);
    - переменная `STAGING_HOST` — IP машины;
    - переменная `STAGING_BOOTSTRAP_USER` — `root` или `ubuntu`, смотря
@@ -220,7 +223,8 @@ SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-у�
    `STAGING_HOST_KEY`.
 6. **Для копии файлов — SSH на Render:**
    - Render → Account Settings → SSH Public Keys → Add SSH Public Key —
-     содержимое `savdex-deploy.pub` (тот же ключ, что у выкладки);
+     содержимое `savdex-deploy.pub` (ключ боевых машин: к Render ходит
+     prod.yml);
    - Render → служба сайта → Connect → SSH — скопировать адрес вида
      `srv-…@ssh.oregon.render.com` в переменную `RENDER_SSH`. Ключ
      сервера SSH Render в Орегоне уже вписан в workflow (из документации
@@ -229,6 +233,52 @@ SMS» ниже, «От кого» — «SAVDEX (тест)»), а у демо-у�
 Закрытый ключ и пароли — только в секреты GitHub, не в чат и не на
 скриншотах. Репозиторий публичный: журналы Actions видят все, поэтому
 скрипты пароли в журнал не пишут.
+
+### Ключи SSH
+
+У тестового и у боевых машин ключи разные, и лежат они в окружениях
+GitHub (Settings → Environments), а не в общих секретах репозитория:
+
+| Секрет | Окружение | Куда пускает | Кто пользуется |
+|---|---|---|---|
+| `STAGING_SSH_KEY` | `staging` | тестовый сервер | staging.yml, preview.yml |
+| `DEPLOY_SSH_KEY` | `production` | три боевые машины (и SSH Render) | prod.yml |
+
+Окружение `staging`: Deployment branches and tags → **Selected branches**
+→ `main`; **Required reviewers — не включать**, иначе выкладка после
+слияния будет ждать человека. Ограничение смотрит на ветку, с которой
+запущен workflow, поэтому превью запускают с `main`, а ветку вписывают в
+поле «ref».
+
+**Перевести тестовый на свой ключ** — без остановки, в таком порядке:
+
+1. Сделать пару `savdex-staging` (шаг 1 выше).
+2. Открытую часть дописать на тестовом, ничего не удаляя:
+   `cat savdex-staging.pub | ssh -i savdex-deploy deploy@АДРЕС 'cat >>
+   ~/.ssh/authorized_keys'` (одной строкой) и так же — пользователю, под которым готовили машину (`root` или
+   `ubuntu`). Проверить: `ssh -i savdex-staging -o IdentitiesOnly=yes
+   deploy@АДРЕС true`.
+3. GitHub → Settings → Environments → `staging`: ограничить ветку, как
+   выше, и завести секрет `STAGING_SSH_KEY` — файл `savdex-staging`
+   целиком.
+4. Actions → staging → Run workflow с `main`. Предупреждения «Тестовый ещё
+   на общем ключе» больше нет — перешли.
+
+**Затем сменить ключ боевых машин:** прежний открывал и тестовый.
+
+1. Новая пара: `ssh-keygen -t ed25519 -C savdex-prod -f savdex-prod`.
+2. Открытую часть дописать пользователям `deploy` и `root` на `savdex-web`,
+   `savdex-admin` и `savdex-db` (к двум последним — через первую,
+   `ssh -J deploy@АДРЕС …`); пока нужен SSH Render — и туда. Проверить вход
+   новым ключом на каждую.
+3. Окружение `production` → секрет `DEPLOY_SSH_KEY` — новый закрытый ключ.
+4. Релиз (Actions → prod): прошёл — новый ключ работает.
+5. Settings → Secrets and variables → Actions → Repository secrets →
+   удалить `DEPLOY_SSH_KEY`. Не раньше, чем тестовый перешёл на свой.
+6. Убрать строку прежнего ключа из `~/.ssh/authorized_keys` пользователей
+   `deploy` и `root` (`ubuntu`) на всех четырёх машинах. На `savdex-web`
+   не трогать строку с `command="docker load"` — это ключ машины админки.
+   Окно с работающим входом не закрывать, пока новый вход не проверен.
 
 ## Маркетплейс — свой адрес
 
@@ -433,7 +483,8 @@ Telegram ([docs/monitoring.md](../docs/monitoring.md)).
      машин (10.…);
    - `PROD_DOMAIN` — `new.savdex.uz` на время репетиции.
 
-   Секреты — те же, что уже есть: `DEPLOY_SSH_KEY`, `STAGING_PASSWORD`,
+   Секреты — в Environments → `production`: `DEPLOY_SSH_KEY` (ключ боевых
+   машин, «Ключи SSH»), `STAGING_PASSWORD`,
    `BACKUP_DATABASE_URL`, `BACKUP_PASSPHRASE`, `S3_ACCESS_KEY`,
    `S3_SECRET_KEY`; переменные `S3_ENDPOINT`, `RENDER_SSH`.
 5. **Actions → prod → Run workflow** с галочками «bootstrap»,
