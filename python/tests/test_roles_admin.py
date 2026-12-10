@@ -25,6 +25,9 @@ from .pg_admin import django, sql, журнал, нужна_база, свежа
 pytestmark = нужна_база
 
 LIST = "/py/admin/accounts/staffmember/"
+#: Карточка в разделе «Пользователи»
+ФОРМА = "/py/admin/accounts/user/{pk}/change/"
+МОДЕРАТОР = {"is_admin": True, "admin_role": "moderator"}
 
 
 @pytest.fixture(scope="module")
@@ -136,6 +139,51 @@ def test_роль_и_личные_права(люди):
         },
     ]
     assert [action for action, *_ in _журнал("users")] == ["updated", "updated"]
+
+
+@pytest.mark.parametrize(
+    ("было", "шаг", "закрыты"),
+    [
+        ({}, ("grant/", {"email": "client@example.com", "admin_role": "moderator"}), True),
+        (МОДЕРАТОР, ("{pk}/act/", {"act": "role", "admin_role": "admin"}), True),
+        (МОДЕРАТОР, ("{pk}/act/", {"act": "rights", "grant": ["payments.view"]}), True),
+        # Доступ сняли: вернут — прежние входы не оживут
+        (МОДЕРАТОР, ("{pk}/act/", {"act": "access"}), True),
+        # Форма «Пользователи»: права те же — вход остаётся
+        (МОДЕРАТОР, (ФОРМА, {"admin_role": "moderator"}), False),
+        (МОДЕРАТОР, (ФОРМА, {"admin_role": "admin"}), True),
+    ],
+)
+def test_новые_права_закрывают_входы(люди, было, шаг, закрыты):
+    """Права выданы — с ними входят заново: прежние входы закрыты."""
+    pk = _клиент(**было)
+    sql("update users set remember_token = 'старый' where id = %s", [pk])
+    sql("delete from sessions where id = 'до-прав'")
+    sql(
+        "insert into sessions (id, user_id, payload, last_activity) values ('до-прав', %s, '', 0)",
+        [pk],
+    )
+    адрес, поля = шаг
+
+    if адрес == ФОРМА:
+        поля = {
+            "name": "Клиент",
+            "email": "client@example.com",
+            "locale": "ru",
+            "company_role": "owner",
+            "status": "active",
+            "is_admin": "on",
+            **поля,
+        }
+    else:
+        адрес = LIST + адрес.format(pk=pk)
+
+    _, ответ = django(люди["superadmin"], ("post", адрес.format(pk=pk), поля))
+
+    assert ответ["status"] == 302, ответ["body"][:2000]
+    assert (sql("select id from sessions where user_id = %s", [pk]) == []) is закрыты
+    [(токен,)] = sql("select remember_token from users where id = %s", [pk])
+    assert (токен != "старый") is закрыты
 
 
 def test_отключить_доступ(люди):

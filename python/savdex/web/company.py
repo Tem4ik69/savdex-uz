@@ -24,7 +24,7 @@ from django.http import HttpRequest, HttpResponse
 from savdex import laravel_cache, laravel_storage
 from savdex.guards import allowed_writes
 from savdex.web import cabinet, content, inertia, locales, platform, ui, visibility
-from savdex.web.companies import website_url
+from savdex.web.companies import website_ok, website_url
 from savdex.web.directory import _named, logo_url, type_label, type_options
 from savdex.web.home import _utc, php_round, visible_in
 from savdex.web.it_tasks import SERVICE_TYPES, _decimal, number_format
@@ -35,8 +35,14 @@ from savdex.web.throttle import throttled
 #: StatsRecorder::DEDUP_MINUTES
 DEDUP_MINUTES = 30
 
-#: CompanyContact::PUBLIC_TYPES — сайт не прячется никогда
+#: CompanyContact::PUBLIC_TYPES — сайт виден и без раскрытия
 PUBLIC_TYPES = ("website",)
+
+
+def open_to_all(kind: str, value: str) -> bool:
+    """Контакт виден без раскрытия: «Сайт», в котором и правда адрес сайта."""
+    return kind in PUBLIC_TYPES and website_ok(value)
+
 
 #: CompanyDocument::MATERIAL_TYPES
 MATERIAL_TYPES = ("presentation", "price_list", "catalog", "other")
@@ -152,9 +158,6 @@ def masked(kind: str, value: str) -> str:
     if kind == "email":
         return _mask_email(value)
 
-    if kind == "website":
-        return value
-
     return "••••••••"
 
 
@@ -187,14 +190,15 @@ def _contacts(company_id: int, unlocked: bool) -> list[dict[str, Any]]:
     result = []
 
     for c in rows:
-        is_open = unlocked or c["type"] in PUBLIC_TYPES
+        is_open = unlocked or open_to_all(c["type"], c["value"])
         result.append(
             {
                 "type": c["type"],
                 # Подпись и контактное лицо закрытого контакта — тоже за
-                # раскрытием: туда вписывали телефон и имя (Н21)
-                "label": c["label"] if is_open else None,
-                "contact_person": c["contact_person"] if is_open else None,
+                # раскрытием: туда вписывали телефон и имя (Н21). У сайта,
+                # видимого всем, они тоже открываются только раскрытием
+                "label": c["label"] if unlocked else None,
+                "contact_person": c["contact_person"] if unlocked else None,
                 "value": c["value"] if is_open else masked(c["type"], c["value"]),
                 "href": href(c["type"], c["value"]) if is_open else None,
                 "locked": not is_open,
@@ -237,9 +241,11 @@ def _files(ctx: Context, company_id: int) -> list[dict[str, Any]]:
     ):
         material = d["type"] in MATERIAL_TYPES
 
-        # isVisibleOnCard: материалы — сразу, документы — после одобрения;
-        # запись без файла на диске не показывается
-        if not (material or d["moderation_status"] == "approved"):
+        # isVisibleOnCard: материалы — сразу, если модератор не отклонил,
+        # документы — после одобрения; запись без файла на диске не показывается
+        if d["moderation_status"] != "approved" and not (
+            material and d["moderation_status"] != "rejected"
+        ):
             continue
 
         if not (private / str(d["file_path"] or "")).exists():

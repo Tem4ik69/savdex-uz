@@ -296,6 +296,87 @@ def test_смена_пароля_в_кабинете(сайт, body, ошибк�
         assert итог["база"]["other_sessions"] == 1
 
 
+def _неверных_паролей(сколько: int) -> None:
+    from savdex.web import password_check
+
+    [(uid,)] = sql("select id from users where email = %s", [ПОЧТА])
+    laravel_cache.put(
+        f"password_check.{uid}", {"failures": сколько, "until": int(time.time()) + 600}, 600
+    )
+    assert password_check.MAX_FAILURES == 10
+
+
+@pytest.mark.parametrize("было", [9, 10])
+@pytest.mark.parametrize(
+    ("path", "поле", "body"),
+    [
+        ("/cabinet/settings/delete", "password", {"password": ПАРОЛЬ}),
+        (
+            "/cabinet/settings/password",
+            "current_password",
+            {"current_password": ПАРОЛЬ, "password": НОВЫЙ, "password_confirmation": НОВЫЙ},
+        ),
+    ],
+)
+def test_предел_неверных_паролей_в_кабинете(сайт, path, поле, body, было):
+    """Десять неверных за час — дальше и верный не принимается, для всех форм сразу."""
+    uid = пользователь(deleted_at=None)
+    прежний = _хеш(ПАРОЛЬ)
+    итог = форма(
+        сайт,
+        path,
+        lambda: (пользователь(password=прежний), _неверных_паролей(было)),
+        uid=uid,
+        body=body,
+    )
+    [(удалён, хеш)] = sql("select deleted_at is not null, password from users where id = %s", [uid])
+    sql("update users set deleted_at = null where id = %s", [uid])
+
+    if было < 10:
+        assert удалён or хеш != прежний
+        # Верный пароль — счёт заново
+        assert laravel_cache.get(f"password_check.{uid}", any_store=True) is None
+    else:
+        assert not удалён and хеш == прежний
+        assert ошибки(итог) == {
+            поле: ["Слишком много неверных попыток. Попробуйте снова через 10 мин."]
+        }
+
+
+def test_предел_неверных_паролей_при_параллельных_запросах(monkeypatch):
+    """Тридцать запросов разом — проверены только десять паролей."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from savdex.web import guard, password_check
+
+    проверено: list[str] = []
+
+    def долго(password: str, _hash: str) -> bool:
+        проверено.append(password)
+        time.sleep(0.05)
+
+        return False
+
+    monkeypatch.setattr(guard, "check", долго)
+    ctx = SimpleNamespace(t=lambda key, **_: key)
+    laravel_cache.forget_file("password_check.0")
+
+    try:
+        with ThreadPoolExecutor(30) as пул:
+            ответы = list(
+                пул.map(
+                    lambda n: password_check.problem(ctx, {"id": 0, "password": "x"}, str(n)),
+                    range(30),
+                )
+            )
+    finally:
+        laravel_cache.forget_file("password_check.0")
+
+    assert len(проверено) == 10
+    assert ответы.count("messages.auth.code_locked") == 20
+
+
 @pytest.mark.parametrize(("заголовки", "status"), [("inertia", 409), ("form", 302)])
 def test_смена_пароля_администратора(сайт, заголовки, status):
     """Администратору — в панель: Inertia уходит туда по 409."""
@@ -524,6 +605,7 @@ def _другое_устройство(шаг: Callable[[], None]) -> Callable[[
 
     def run() -> None:
         шаг()
+        sql("delete from sessions where id = 'phone-session'")
         sql(
             "insert into sessions (id, user_id, ip_address, user_agent, payload, last_activity) "
             "select 'phone-session', id, '198.51.100.7', 'phone', '', 0 from users "
@@ -541,6 +623,22 @@ def test_сброс_пароля_выходит_на_других_устройс
     assert куда(сайт, итог) == (302, "/login")
     # Пароль сбросили — значит, его могли украсть: прежние входы закрыты
     assert sql("select id from sessions where id = 'phone-session'") == []
+
+
+def test_без_выданного_пароля_смена_только_через_кабинет(сайт):
+    """Пароль не выдавали — эта страница его не меняет: в кабинете нужен текущий."""
+    uid = пользователь(must_change_password=False)
+    итог = форма(
+        сайт,
+        "/password/change",
+        _другое_устройство(lambda: пользователь(must_change_password=False, password=_хеш(ПАРОЛЬ))),
+        uid=uid,
+        body={"password": НОВЫЙ, "password_confirmation": НОВЫЙ},
+    )
+
+    assert куда(сайт, итог) == (302, "/cabinet")
+    assert итог["база"]["users"] == [(*БЫЛ, False, True)]
+    assert sql("select id from sessions where id = 'phone-session'") == [("phone-session",)]
 
 
 def test_смена_пароля_выходит_на_других_устройствах(сайт):
@@ -916,6 +1014,73 @@ def test_код_сброса_из_смс(сайт, telnyx, код, верный)
             "sms_code": ["Код не подошёл или устарел. Отправьте SMS ещё раз и введите новый код."]
         }
         assert итог["база"]["tokens"] == []
+
+
+#: Номер в учётке — и другой, с которым он не совпадает целиком
+НЕПОЛНОЕ_СОВПАДЕНИЕ = [
+    ("+86 138 1234 5678", "+13812345678"),
+    # Записан без кода страны: чей это номер, неизвестно
+    ("90 111 22 33", "+901112233"),
+]
+
+
+def _с_номером(номер: str) -> Callable[[], None]:
+    def run() -> None:
+        _по_телефону()()
+        sql("update users set phone = %s where email = %s", [номер, ПОЧТА])
+
+    return run
+
+
+def test_смс_сброса_на_номер_без_плюса(сайт, telnyx):
+    """Полный узбекский номер, вписанный без «+», — тот же номер: код уходит."""
+    from .test_sms import ЗАПРОСЫ
+
+    ЗАПРОСЫ.clear()
+    отправить(
+        сайт,
+        "/forgot-password/sms",
+        подготовка(_с_номером("998 90 111 22 33")),
+        body={"phone": "+998901112233"},
+        env=_смс(telnyx),
+    )
+
+    assert [з["body"]["phone_number"] for з in ЗАПРОСЫ] == ["+998901112233"]
+
+
+@pytest.mark.parametrize(("номер", "другой"), НЕПОЛНОЕ_СОВПАДЕНИЕ)
+@pytest.mark.parametrize(
+    ("путь", "поле"), [("/forgot-password/sms", "phone"), ("/forgot-password/find", "login")]
+)
+def test_смс_сброса_только_на_номер_учётки(сайт, telnyx, номер, другой, путь, поле):
+    """Совпал не весь номер — на введённый код не уходит, ответ обычный."""
+    from .test_sms import ЗАПРОСЫ
+
+    ЗАПРОСЫ.clear()
+    итог = отправить(
+        сайт, путь, подготовка(_с_номером(номер)), body={поле: другой}, env=_смс(telnyx)
+    )
+
+    assert куда(сайт, итог) == (302, "/forgot-password")
+    assert сессия(итог)["reset"]["sent"] is True and сессия(итог)["status"].startswith("Если")
+    assert другой not in [з["body"].get("phone_number") for з in ЗАПРОСЫ]
+
+
+@pytest.mark.parametrize(("номер", "другой"), НЕПОЛНОЕ_СОВПАДЕНИЕ)
+def test_код_сброса_только_для_номера_учётки(сайт, telnyx, номер, другой):
+    """Верный код с другого номера пароль этой учётки сменить не даёт."""
+    итог = отправить(
+        сайт,
+        "/forgot-password/sms/confirm",
+        подготовка(_с_номером(номер)),
+        снимок,
+        данные={"reset": {"sms_phone": другой, "sent": True, "login": другой}},
+        body={"sms_code": "12345"},
+        env=_смс(telnyx),
+    )
+
+    assert list(ошибки(итог) or {}) == ["sms_code"]
+    assert итог["база"]["tokens"] == []
 
 
 @pytest.mark.parametrize("номер_есть", [True, False])

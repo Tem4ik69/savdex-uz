@@ -55,6 +55,8 @@ ACTIONS = {
     "shipped": "Отгрузка уехала",
     "delivered": "Отгрузка принята",
     "pickup_code_failed": "Неверный код выдачи",
+    # Экран пункта, код из Telegram (savdex/market/staff_api.py)
+    "point_code_failed": "Неверный код входа пункта",
 }
 
 

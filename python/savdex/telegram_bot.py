@@ -26,7 +26,7 @@ from django.db import connection
 
 from savdex import laravel_cache
 from savdex.guards import allowed_writes
-from savdex.web import eloquent, locales, messaging, ui
+from savdex.web import eloquent, later, locales, messaging, security_mail, ui
 from savdex.web.listing_actions import _now
 from savdex.web.messaging import Button
 from savdex.web.settings_actions import LINK_PREFIX
@@ -238,6 +238,11 @@ def _link(ctx: Any, chat: dict[str, Any], user: dict[str, Any], username: str) -
         section="users",
         model="User",
     )
+
+    for person in others:
+        later.queue(ctx.request, security_mail.letter(person, security_mail.TELEGRAM_UNLINKED))
+
+    later.queue(ctx.request, security_mail.letter(user, security_mail.TELEGRAM_LINKED))
     locale = user["locale"] if locales.supports(user["locale"]) else chat["locale"]
     _update(chat, state="done", locale=locale, link_user_id=None, **_CLEARED)
     on = feed_on(user["id"])

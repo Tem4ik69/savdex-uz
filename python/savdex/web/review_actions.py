@@ -24,12 +24,13 @@ from django.db import IntegrityError, connection, transaction
 from django.http import HttpRequest, HttpResponse
 
 from savdex import audit
+from savdex.contact_mask import mask_contacts
 from savdex.guards import allowed_writes
 from savdex.web import eloquent, ui
 from savdex.web import review_screening as screening
 from savdex.web.actions import form
 from savdex.web.cabinet import _rows, company_of
-from savdex.web.chat_actions import _php_trim, _unverified, mask_contacts, str_limit
+from savdex.web.chat_actions import _php_trim, _unverified, str_limit
 from savdex.web.company import review_blocked
 from savdex.web.company_profile_actions import CASTS, _search_text
 from savdex.web.forms import action, back, flash, input_of, invalid

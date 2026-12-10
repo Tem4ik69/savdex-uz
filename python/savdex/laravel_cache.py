@@ -189,7 +189,7 @@ def get(key: str, *, any_store: bool = False) -> object:
         return None
 
     try:
-        payload = _payload(file_path(key).read_bytes())
+        payload = _payload(_read(file_path(key)))
     except OSError:
         return None
 
@@ -202,6 +202,20 @@ def forget_file(key: str) -> None:
         file_path(key).unlink(missing_ok=True)
     except OSError:
         log.exception("Запись кэша «%s» не удалена", key)
+
+
+def _read(path: Path) -> bytes:
+    """
+    Files::get(…, lock: true): чтение под общей блокировкой — пока другой
+    запрос переписывает файл, он бывает пустым, и счётчик читался бы нулём.
+    """
+    with open(path, "rb") as handle:
+        fcntl.flock(handle, fcntl.LOCK_SH)
+
+        try:
+            return handle.read()
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _write(path: Path, content: bytes) -> None:
@@ -281,22 +295,30 @@ def update(key: str, change: Callable[[object], Value], seconds: int) -> Value:
     return value
 
 
-def increment(key: str, amount: int = 1) -> int:
+def increment(key: str, amount: int = 1, seconds: int = 0) -> int:
     """
     FileStore::increment: прочитать, прибавить, записать с тем же сроком.
+    seconds — срок новой записи, если прежней нет или она истекла.
 
-    Без блокировки между чтением и записью — как у Laravel: счётчик
-    частоты допускает гонку в одну единицу.
+    Под одной блокировкой файла (у Laravel — без неё): параллельные
+    запросы получают разные числа, и предел по ним не обойти.
     """
-    try:
-        payload = _payload(file_path(key).read_bytes())
-    except OSError:
-        payload = None
+    path = file_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
 
-    current, expire = payload if payload is not None else (0, None)
-    value = _to_int(current) + amount
-    seconds = 0 if expire is None else max(0, expire - int(time.time()))
-    put(key, value, seconds)
+    with open(path, "a+b") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+
+        try:
+            handle.seek(0)
+            current, expire = _payload(handle.read()) or (0, _expiration(seconds))
+            value = _to_int(current) + amount
+            handle.seek(0)
+            handle.truncate()
+            handle.write(str(expire).rjust(10, "0").encode() + _serialize(value))
+            handle.flush()
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
     return value
 

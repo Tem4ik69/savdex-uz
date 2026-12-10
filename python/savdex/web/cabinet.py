@@ -31,6 +31,7 @@ from savdex.web.phpquery import laravel_input, php_int, text
 from savdex.web.request import _expects_json, context
 from savdex.web.seo import Seo
 from savdex.web.shared import Context, ago, local_time
+from savdex.web.visibility import company_visible
 
 #: CabinetMetrics: окно показателей
 DAYS = 30
@@ -968,9 +969,11 @@ def contacts_props(ctx: Context) -> dict[str, Any]:
     reachable: dict[int, list[dict[str, Any]]] = {}
 
     for c in _rows(
+        # Как на визитке (company._contacts): скрытые компанией контакты и
+        # контакты невидимой компании не показываются и после раскрытия
         "select company_id, type, value from company_contacts where company_id = any(%s) "
-        "order by is_primary desc, sort_order, id",
-        [list(targets)],
+        "and is_public order by is_primary desc, sort_order, id",
+        [[c["id"] for c in targets.values() if company_visible(c)]],
     ):
         reachable.setdefault(c["company_id"], []).append(c)
 
@@ -992,7 +995,7 @@ def contacts_props(ctx: Context) -> dict[str, Any]:
                     "verified": int(target["verification_level"] or 0) if target else 0,
                     "city": cities.get(city) if city is not None else None,
                 },
-                # Контакты целиком — они оплачены
+                # Открытые контакты — целиком: они оплачены
                 "phones": [c["value"] for c in own if c["type"] == "phone"],
                 "emails": [c["value"] for c in own if c["type"] == "email"],
                 "listing": u["l_title"],

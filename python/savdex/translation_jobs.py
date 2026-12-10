@@ -11,7 +11,11 @@ array_filter убирает несложившееся — его доберёт
 сравниваются вместе с порядком ключей), json — текстом json_encode
 (столбцы json хранят текст как есть), с updated_at. Объявление и
 закупка сохраняются с событием saving — пересчитывается search_text;
-резюме и новость — saveQuietly, без событий.
+новость — saveQuietly, без событий.
+
+Резюме не переводятся: это персональные данные, а переводчик — за
+границей. На всех языках показывается текст самого человека (переводы,
+сделанные раньше, остаются, пока он не поправит резюме).
 
 Запускает фоновый обработчик: manage.py translate (см. команду).
 """
@@ -35,9 +39,6 @@ log = logging.getLogger("savdex.translate")
 
 #: FillContentTranslations::MAX_ATTEMPTS
 MAX_ATTEMPTS = 5
-
-#: TranslateResume::JOBS_LIMIT — переводятся первые места работы
-JOBS_LIMIT = 8
 
 _TRIM = " \t\n\r\0\x0b"
 
@@ -238,66 +239,6 @@ def translate_listing(listing_id: int, translator: Translator) -> None:
     )
 
 
-def translate_resume(resume_id: int, translator: Translator) -> None:
-    """TranslateResume: должность, «о себе», первые места работы; saveQuietly."""
-    columns = "title, about, jobs, title_i18n, about_i18n, jobs_i18n"
-    resume = _row("resumes", columns, resume_id, soft=True)
-
-    if resume is None:
-        return
-
-    titles = _array(resume["title_i18n"])
-    abouts = _array(resume["about_i18n"])
-    jobs = _array(resume["jobs_i18n"])
-    original = _array(resume["jobs"])
-
-    for locale in TARGETS:
-        if titles.get(locale) is None:
-            titles[locale] = translator.translate(str(resume["title"] or ""), locale)
-
-        if _filled(resume["about"]) and abouts.get(locale) is None:
-            abouts[locale] = translator.translate(str(resume["about"]), locale)
-
-        if original and jobs.get(locale) is None:
-            jobs[locale] = _jobs(translator, original, locale)
-
-    fresh = _row("resumes", columns, resume_id, soft=True)
-
-    if fresh is None:
-        return
-
-    keep_jobs = len(_array(fresh["jobs"])) == len(original)
-    _save(
-        "resumes",
-        resume_id,
-        fresh,
-        {
-            "title_i18n": _filter(_union(_array(fresh["title_i18n"]), titles)),
-            "about_i18n": _filter(_union(_array(fresh["about_i18n"]), abouts)),
-            "jobs_i18n": _filter(_union(_array(fresh["jobs_i18n"]), jobs))
-            if keep_jobs
-            else _cast(fresh["jobs_i18n"]),
-        },
-    )
-
-
-def _jobs(translator: Translator, jobs: dict[str, Any], locale: str) -> list[dict[str, Any]]:
-    rows = []
-
-    for i, (_, job) in enumerate(jobs.items()):
-        job = job if isinstance(job, dict) else {}
-        rows.append(
-            {
-                field: translator.translate(str(job[field]), locale)
-                if i < JOBS_LIMIT and _filled(job.get(field))
-                else None
-                for field in ("position", "duties")
-            }
-        )
-
-    return rows
-
-
 def translate_tender(tender_id: int, translator: Translator) -> None:
     """TranslateTender: без перечитывания; save() — search_text с заказчиком."""
     columns = "title, description, customer, title_i18n, description_i18n, search_text"
@@ -408,19 +349,6 @@ CATCHUP: dict[str, tuple[Callable[[int, Translator], None], str, int]] = {
         + ")) or (title !~ '[А-Яа-яЁё]' and not coalesce((title_i18n)::jsonb ? 'ru', false))"
         + ") order by id limit %s",
         20,
-    ),
-    "resumes": (
-        translate_resume,
-        # После правки владельцем перевод изменённого поля стирается — не
-        # только заголовка: «о себе» и места работы тоже доводятся
-        "select id from resumes where status = 'published' and deleted_at is null and ("
-        + _LACKING.format(col="title_i18n")
-        + " or (coalesce(about, '') <> '' and ("
-        + _LACKING.format(col="about_i18n")
-        + ")) or (coalesce(jobs::text, '') not in ('', 'null', '[]', '{}') and ("
-        + _LACKING.format(col="jobs_i18n")
-        + "))) order by id limit %s",
-        10,
     ),
     "tenders": (
         translate_tender,

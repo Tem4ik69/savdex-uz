@@ -4,6 +4,9 @@
 копия TelegramLinkController. Удаление учётной записи переезжает вместе
 с выходом (Auth::logout).
 
+Телефон и Telegram возвращают доступ к учётке, поэтому их смена — с
+текущим паролем (password_check) и письмом на почту (security_mail).
+
 Смена номера сбрасывает подтверждение телефона. Язык — и в профиль, и
 в сессию. Правка администратора — строка журнала (раздел users).
 
@@ -20,7 +23,15 @@ from typing import Any
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 
 from savdex import laravel_cache
-from savdex.web import code_lock, eloquent, locales, ui
+from savdex.web import (
+    code_lock,
+    eloquent,
+    later,
+    locales,
+    password_check,
+    security_mail,
+    ui,
+)
 from savdex.web.actions import form
 from savdex.web.cabinet import _rows
 from savdex.web.forms import _store, action, back, flash, input_of, invalid, previous
@@ -62,17 +73,26 @@ def profile(request: HttpRequest) -> HttpResponse:
 
     changes = {"name": data["name"], "phone": data.get("phone"), "locale": data["locale"]}
 
+    moved = (changes["phone"] or None) != (user["phone"] or None)
+
     # Смена номера сбрасывает подтверждение: подтверждён был старый
-    if changes["phone"] != user["phone"]:
+    if moved:
+        if wrong := password_check.problem(ctx, user, data.get("current_password")):
+            return invalid(ctx, {"current_password": [wrong]})
+
         changes = {"phone_verified_at": None, **changes}
 
     eloquent.save(ctx, "users", user, changes, section="users", model="User")
     _store(ctx).put("locale", data["locale"])
+    fresh = {**user, "locale": data["locale"]}
+
+    if moved:
+        later.queue(request, security_mail.letter(fresh, security_mail.PHONE_CHANGED))
 
     if data["locale"] == ctx.locale:
         flash(ctx, "success", ctx.t("messages.settings.profile_saved"))
 
-        return back(ctx)
+        return later.flush(request, back(ctx))
 
     # Язык сменили — на ту же страницу, но на новом языке: back() вёл на
     # старый префикс, и тот перезаписывал только что сохранённый язык
@@ -84,7 +104,7 @@ def profile(request: HttpRequest) -> HttpResponse:
     if ctx.request.headers.get("X-Inertia") and ctx.request.method in ("PUT", "PATCH", "DELETE"):
         response.status_code = 303
 
-    return response
+    return later.flush(request, response)
 
 
 # ── Подтверждение телефона по SMS (Telnyx, savdex/web/sms.py) ─────
@@ -143,7 +163,7 @@ def phone_send(request: HttpRequest) -> HttpResponse:
 @form()
 def phone_confirm(request: HttpRequest) -> HttpResponse:
     """
-    Код из SMS верный — телефон подтверждён. Код пропускали при регистрации —
+    Код из SMS и пароль верны — телефон подтверждён. Код пропускали при регистрации —
     метка «Не подтверждено» и лимит снимаются: человек подтвердил номер.
     """
     from savdex.web import sms
@@ -162,7 +182,8 @@ def phone_confirm(request: HttpRequest) -> HttpResponse:
     if not isinstance(phone, str) or phone != _profile_phone(user):
         return invalid(ctx, {"sms_code": [ctx.t("messages.auth.sms_code_invalid")]})
 
-    code = str(input_of(request).get("sms_code") or "").strip()
+    data = input_of(request)
+    code = str(data.get("sms_code") or "").strip()
 
     if code == "":
         return invalid(ctx, {"sms_code": [ctx.t("messages.auth.code_required")]})
@@ -171,6 +192,10 @@ def phone_confirm(request: HttpRequest) -> HttpResponse:
 
     if (locked := code_lock.locked_message(ctx, target)) is not None:
         return invalid(ctx, {"sms_code": [locked]})
+
+    # Пароль — до кода: верный код одноразовый
+    if wrong := password_check.problem(ctx, user, data.get("current_password")):
+        return invalid(ctx, {"current_password": [wrong]})
 
     if not sms.check_code(phone, code):
         message = code_lock.failure_message(ctx, target, "messages.auth.sms_code_invalid")
@@ -192,7 +217,7 @@ def phone_confirm(request: HttpRequest) -> HttpResponse:
     store.forget(SESSION_PHONE)
     flash(ctx, "success", ctx.t("messages.settings.phone_confirmed"))
 
-    return back(ctx)
+    return later.after(back(ctx), security_mail.letter(user, security_mail.PHONE_CONFIRMED))
 
 
 # ── Telegram ─────────────────────────────────────────────────────────
@@ -249,6 +274,11 @@ def telegram_link(request: HttpRequest) -> HttpResponse:
 
         return back(ctx)
 
+    user = _rows("select * from users where id = %s", [ctx.user["id"]])[0]
+
+    if wrong := password_check.problem(ctx, user, input_of(request).get("current_password")):
+        return invalid(ctx, {"current_password": [wrong]})
+
     token = _str_random(32)
 
     if laravel_cache.is_file_store():
@@ -271,6 +301,10 @@ def telegram_unlink(request: HttpRequest) -> HttpResponse:
     ctx = action(request)
     assert ctx.user is not None
     user = _rows("select * from users where id = %s", [ctx.user["id"]])[0]
+
+    if wrong := password_check.problem(ctx, user, input_of(request).get("current_password")):
+        return invalid(ctx, {"current_password": [wrong]})
+
     eloquent.save(
         ctx,
         "users",
@@ -281,7 +315,7 @@ def telegram_unlink(request: HttpRequest) -> HttpResponse:
     )
     flash(ctx, "status", ctx.t("messages.auth.telegram_unlinked"))
 
-    return back(ctx)
+    return later.after(back(ctx), security_mail.letter(user, security_mail.TELEGRAM_UNLINKED))
 
 
 # ── Категории компании и рассылка новинок в Telegram ─────────────────

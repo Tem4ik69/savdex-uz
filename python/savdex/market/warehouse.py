@@ -1378,16 +1378,75 @@ def _lock_staff(actor_user_id: int) -> None:
     rows("select pg_advisory_xact_lock(hashtextextended(%s, %s))", [_STAFF_LOCK, actor_user_id])
 
 
-def _staff_wrong_count(actor_user_id: int) -> int:
+def _staff_wrong_count(actor_user_id: int, action: str = "pickup_code_failed") -> int:
     """Неудачных вводов кода у сотрудника за последний час — по журналу действий."""
     since = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
     found = one(
         "select count(*) as n from admin_actions where user_id = %s "
-        "and action = 'pickup_code_failed' and created_at >= %s",
-        [actor_user_id, since],
+        "and action = %s and created_at >= %s",
+        [actor_user_id, action, since],
     )
 
     return int(found["n"]) if found else 0
+
+
+def point_code_wrong_count(actor_user_id: int) -> int:
+    """Неудачных вводов кода входа на экран пункта за последний час."""
+    return _staff_wrong_count(actor_user_id, "point_code_failed")
+
+
+def point_code_attempt(
+    actor_user_id: int, sent: int, matches: bool, *, tries: int, per_hour: int, ip: str | None
+) -> str:
+    """
+    Попытка ввести код входа на экран пункта (staff_api.point_code_verify):
+    ok, wrong или over — попытки этого кода кончились. Как у кода выдачи
+    (issue): попытки одного сотрудника — по очереди, под тем же замком, и
+    считаются строками журнала действий «point_code_failed» — на сотрудника,
+    а не на сессию. Предел — ``tries`` с момента отправки кода ``sent``
+    (секунды Unix) и ``per_hour`` за час по всем кодам.
+    """
+    from savdex.guards import allowed_writes
+
+    moment = datetime.now(UTC)
+
+    with transaction.atomic():
+        _lock_staff(actor_user_id)
+        found = one(
+            "select count(*) filter (where created_at >= %s) as by_code, count(*) as by_hour "
+            "from admin_actions where user_id = %s and action = 'point_code_failed' "
+            "and created_at >= %s",
+            [
+                datetime.fromtimestamp(sent, UTC).strftime("%Y-%m-%d %H:%M:%S"),
+                actor_user_id,
+                (moment - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+            ],
+        )
+        assert found is not None
+
+        if int(found["by_code"]) >= tries or int(found["by_hour"]) >= per_hour:
+            return "over"
+
+        if matches:
+            return "ok"
+
+        who = one("select name, admin_role from users where id = %s", [actor_user_id])
+
+        with allowed_writes("admin_actions"):
+            write(
+                "insert into admin_actions (user_id, user_name, user_role, action, section, "
+                "ip, created_at) values (%s, %s, %s, 'point_code_failed', 'market_pickup', "
+                "%s, %s)",
+                [
+                    actor_user_id,
+                    str(who["name"] if who else "—")[:120],
+                    who["admin_role"] if who else None,
+                    ip,
+                    now(),
+                ],
+            )
+
+    return "wrong"
 
 
 def _journal_failure(order_id: int, actor_user_id: int, result: str, ip: str | None) -> None:
@@ -2054,3 +2113,19 @@ def picking_sql(warehouse_id: int) -> tuple[str, list[Any]]:
         f"  where ws.user_id = {started_by}) and {whole}))))",
         [warehouse_id, warehouse_id, warehouse_id],
     )
+
+
+def picks(order_id: int, warehouse_ids: Collection[int]) -> bool:
+    """Собирает ли этот заказ один из складов (picking_sql) — для действий в админке."""
+    for warehouse_id in sorted(warehouse_ids):
+        picking, params = picking_sql(warehouse_id)
+
+        if one(
+            "select 1 as found from market_orders o "
+            "join market_warehouses w on w.id = %s and w.is_active "
+            f"where o.id = %s and {picking}",
+            [warehouse_id, order_id, *params],
+        ):
+            return True
+
+    return False

@@ -144,21 +144,20 @@ def _country_id(raw: Any) -> int | None:  # noqa: ANN401
 def _email_errors(ctx: Context, email: str) -> dict[str, list[str]]:
     """
     RegisterRequest::emailRules, emailMessages и refineEmailError: «нет
-    собаки» и «адрес неполный» — свои подсказки; занятый адрес — как есть.
+    собаки» и «адрес неполный» — свои подсказки. Занят ли адрес — не
+    здесь, а после капчи (_email_taken).
     """
-    taken = ctx.t("messages.register.email_taken")
     errors = validate(
         {"email": email},
-        {"email": ["required", "string", "email:rfc,strict", "max:190", _unique_email()]},
+        {"email": ["required", "string", "email:rfc,strict", "max:190"]},
         ctx.locale,
         {
             "email.required": ctx.t("messages.register.email_required"),
             "email.email": ctx.t("messages.register.email_format"),
-            "email.unique": taken,
         },
     )
 
-    if email != "" and "email" in errors and taken not in errors["email"]:
+    if email != "" and "email" in errors:
         hint = None
 
         if "@" not in email:
@@ -170,6 +169,16 @@ def _email_errors(ctx: Context, email: str) -> dict[str, list[str]]:
             errors["email"] = [hint]
 
     return errors
+
+
+def _email_taken(ctx: Context, email: str) -> dict[str, list[str]]:
+    """Адрес занят другой учёткой — отвечать только прошедшему капчу."""
+    return validate(
+        {"email": email},
+        {"email": [_unique_email()]},
+        ctx.locale,
+        {"email.unique": ctx.t("messages.register.email_taken")},
+    )
 
 
 @form()
@@ -198,9 +207,13 @@ def send_code(request: HttpRequest) -> HttpResponse:
     if errors:
         return invalid(ctx, errors)
 
-    # Капча — до письма: без неё бот рассылал бы коды на чужие адреса
+    # Капча — до письма и до ответа «занят»: без неё бот рассылал бы коды на
+    # чужие адреса и узнавал бы, кто здесь зарегистрирован
     if (problem := captcha.confirm(_session(ctx), "register", data.get("captcha"))) is not None:
         return invalid(ctx, {"captcha": [ctx.t(f"captcha.errors.{problem}")]})
+
+    if taken := _email_taken(ctx, email):
+        return invalid(ctx, taken)
 
     # Пять неверных кодов на этот адрес — 15 минут и нового кода нет
     if (locked := code_lock.locked_message(ctx, code_lock.email(email))) is not None:
@@ -440,17 +453,19 @@ def send_phone(request: HttpRequest) -> HttpResponse:
 
     if phone is None:
         errors["phone"] = [ctx.t("messages.phone_format")]
-    elif sms.verified_elsewhere(phone):
-        errors["phone"] = [ctx.t("messages.register.phone_taken")]
 
     if errors:
         return invalid(ctx, errors)
 
     assert phone is not None
 
-    # Капча — до SMS: каждое SMS платное, без неё бот гонял бы их на чужие номера
+    # Капча — до SMS и до ответа «занят»: каждое SMS платное, без неё бот
+    # гонял бы их на чужие номера и узнавал бы, чей номер здесь есть
     if (problem := captcha.confirm(_session(ctx), "register", data.get("captcha"))) is not None:
         return invalid(ctx, {"captcha": [ctx.t(f"captcha.errors.{problem}")]})
+
+    if sms.verified_elsewhere(phone):
+        return invalid(ctx, {"phone": [ctx.t("messages.register.phone_taken")]})
 
     if (failed := _send_sms(ctx, phone)) is not None:
         return invalid(ctx, {"phone": [failed]})

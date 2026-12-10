@@ -122,3 +122,96 @@ def test_книга_объявлений_с_ячейкой_в_последней
         import_workbook(_книга(3, ячейки=("A1048576",)), author_id=1)
 
     assert "разбейте" in str(error.value)
+
+
+# ── Картинки ─────────────────────────────────────────────────────────
+
+
+def _книга_с_картинками(картинки: dict[str, bytes], якоря: list[str]) -> bytes:
+    """Книга, где на листе — картинки якоря (имена из картинки), по одной в строке."""
+    drawing = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+    main = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rels = "http://schemas.openxmlformats.org/package/2006/relationships"
+    anchors = "".join(
+        f"<x:oneCellAnchor><x:from><x:col>3</x:col><x:row>{i}</x:row></x:from><x:pic><x:blipFill>"
+        f'<a:blip r:embed="{name}"/></x:blipFill></x:pic></x:oneCellAnchor>'
+        for i, name in enumerate(якоря, 1)
+    )
+    links = "".join(
+        f'<Relationship Id="{name}" Type="{doc}/image" Target="../media/{name}"/>'
+        for name in картинки
+    )
+    out = io.BytesIO(_книга(3))
+
+    with zipfile.ZipFile(out, "a", zipfile.ZIP_DEFLATED) as target:
+        target.writestr(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            f'<Relationships xmlns="{rels}"><Relationship Id="r1" Type="{doc}/drawing" '
+            'Target="../drawings/drawing1.xml"/></Relationships>',
+        )
+        target.writestr(
+            "xl/drawings/_rels/drawing1.xml.rels",
+            f'<Relationships xmlns="{rels}">{links}</Relationships>',
+        )
+        target.writestr(
+            "xl/drawings/drawing1.xml",
+            f'<x:wsDr xmlns:x="{drawing}" xmlns:a="{main}" xmlns:r="{doc}">{anchors}</x:wsDr>',
+        )
+
+        for name, data in картинки.items():
+            target.writestr(f"xl/media/{name}", data)
+
+    return out.getvalue()
+
+
+def test_картинка_больше_предела_отклоняется(monkeypatch):
+    monkeypatch.setattr(xlsx_limits, "MAX_MEDIA_FILE", 1024)
+    content = _книга_с_картинками({"a.png": b"0" * 2000}, ["a.png"])
+
+    with pytest.raises(xlsx_limits.TooLargeError, match="картинка"):
+        xlsx_limits.check(content)
+
+
+def test_все_картинки_вместе_больше_предела(monkeypatch):
+    monkeypatch.setattr(xlsx_limits, "MAX_MEDIA", 3000)
+    картинки = {f"{i}.png": b"0" * 1000 for i in range(4)}
+
+    with pytest.raises(xlsx_limits.TooLargeError, match="Картинки"):
+        xlsx_limits.check(_книга_с_картинками(картинки, []))
+
+
+def test_одна_картинка_во_многих_строках_один_файл(tmp_path):
+    from savdex.data.workbook import extract_photos
+
+    content = _книга_с_картинками({"a.png": b"A" * 500, "b.png": b"B"}, ["a.png"] * 50 + ["b.png"])
+    photos = extract_photos(content, tmp_path)
+
+    assert len(photos) == 51 and all(len(files) == 1 for files in photos.values())
+    assert len(list(tmp_path.iterdir())) == 2
+    assert photos[2][0].read_bytes() == b"A" * 500 and photos[52][0].read_bytes() == b"B"
+
+
+def test_слишком_много_картинок_на_листе(monkeypatch):
+    """Отказ с понятной причиной — до записи объявлений."""
+    from savdex.data import workbook
+    from savdex.data.workbook import UnreadableWorkbookError, import_workbook
+    from savdex.tenders import importer
+
+    # Справочники не нужны: до строк дело не доходит
+    monkeypatch.setattr(importer, "_rows", lambda *_: [])
+    monkeypatch.setattr(workbook, "_rows", lambda *_: [])
+    monkeypatch.setattr(xlsx_limits, "MAX_PICTURES", 10)
+
+    with pytest.raises(UnreadableWorkbookError, match="картинок"):
+        import_workbook(_книга_с_картинками({"a.png": b"A"}, ["a.png"] * 11), author_id=1)
+
+
+def test_большая_служебная_часть_не_разбирается(monkeypatch, tmp_path):
+    from savdex.data.workbook import extract_photos
+
+    content = _книга_с_картинками({"a.png": b"A"}, ["a.png"] * 100)
+    monkeypatch.setattr(xlsx_limits, "MAX_XML_PART", 5000)
+
+    with pytest.raises(xlsx_limits.TooLargeError):
+        extract_photos(content, tmp_path)

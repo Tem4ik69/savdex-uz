@@ -624,6 +624,13 @@ def сброс_удаления(**поля: Any) -> Callable[[], None]:
             "where email = %s",
             [ПОЧТА],
         )
+        # Вход на другом устройстве
+        sql("delete from sessions where id = 'phone-session'")
+        sql(
+            "insert into sessions (id, user_id, payload, last_activity) "
+            "select 'phone-session', id, '', 0 from users where email = %s",
+            [ПОЧТА],
+        )
 
     return run
 
@@ -640,6 +647,7 @@ def снимок_удаления() -> Any:
             "from listings order by id"
         ),
         "journal": _журнал(),
+        "other_device": sql("select 1 from sessions where id = 'phone-session'") != [],
         "company_deleted": sql("select deleted_at is not null from companies where slug = 'mine'"),
     }
 
@@ -676,6 +684,7 @@ def test_удалить_учётку(сайт, body, поля):
         assert итог["session"]["user_id"] == uid
         assert '"password":[' in итог["session"]["payload"]
         assert db["user"] == [(False, False, True)]
+        assert db["other_device"] is True
         assert all(not свежее for _, _, свежее in db["listings"])
 
         return
@@ -686,6 +695,7 @@ def test_удалить_учётку(сайт, body, поля):
     assert итог["session"]["user_id"] is None
     assert '"success":' in итог["session"]["payload"]
     assert db["user"] == [(True, True, False)]
+    assert db["other_device"] is False
     # Владелец уносит в архив живые объявления компании; чужие и черновики — на месте
     архив = поля.get("company_role") == "owner"
     assert [статус for _, статус, _ in db["listings"]] == (
@@ -895,3 +905,18 @@ def test_дополнение_компании(сайт, правка, наст�
     assert company[6] == ("Бетон" if "custom_category" in правка else "Сухие смеси")
     assert company[7] is True
     assert [c for (c,) in база["categories"]] == ждём
+
+
+@pytest.mark.parametrize("новая", [True, False])
+def test_своя_категория_без_контактов(сайт, новая):
+    """Своя категория видна всем: контакты в ней — «[•••]», и в новой компании, и в дополненной."""
+    итог = отправить(
+        сайт,
+        "/onboarding/company",
+        сброс_компаний() if новая else сброс_дополнения(),
+        lambda: sql("select custom_category from companies where slug not in ('mine', 'blocked')"),
+        uid=пользователь(),
+        body={**верно(), "custom_category": "Бетон 90 123 45 67"},
+    )
+
+    assert итог["база"] == [("Бетон [•••]",)]

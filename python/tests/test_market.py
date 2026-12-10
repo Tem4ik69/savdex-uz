@@ -613,6 +613,17 @@ def test_карточка_товара(сайт, витрина):
     assert sql("select views_count from market_products where id = %s", [витрина["телефон"]]) == [
         (2,)
     ]
+    # Бета на боевом — только просмотр: карточка открывается, в базу не пишем
+    бета = открыть(
+        сайт,
+        "/market/api/product/galaxy-a55",
+        headers={"Accept": "application/json", **_посетитель()},
+        env={"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"},
+    )
+    assert бета["status"] == 200
+    assert sql("select views_count from market_products where id = %s", [витрина["телефон"]]) == [
+        (2,)
+    ]
 
 
 @нужна_база
@@ -1746,8 +1757,9 @@ def test_ошибки_формы_товара_422_а_не_500(сайт, витр
     ],
 )
 def test_гость_для_просмотров_ipv6_по_сети(monkeypatch, адрес, гость):
+    from savdex import audit
     from savdex.market import api
 
-    monkeypatch.setattr(api, "client_ip", lambda request: адрес)
+    monkeypatch.setattr(audit, "client_ip", lambda request: адрес)
 
     assert api._visitor_net(None) == гость  # type: ignore[arg-type]

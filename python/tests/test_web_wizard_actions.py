@@ -181,6 +181,43 @@ def test_новый_черновик(сайт, было, лимит, куда, �
     )
 
 
+@pytest.mark.parametrize(
+    ("заголовки", "заведён"),
+    [
+        ({"Sec-Fetch-Site": "same-origin"}, True),
+        # Адрес набран руками или из закладки
+        ({"Sec-Fetch-Site": "none"}, True),
+        ({"Sec-Fetch-Site": "cross-site"}, False),
+        ({"Sec-Fetch-Site": "same-site"}, False),
+        # Старый браузер без Sec-Fetch-Site — по Referer
+        ({"Referer": "https://example.com/x"}, False),
+    ],
+)
+def test_переход_с_другого_сайта_черновик_не_заводит(сайт, заголовки, заведён):
+    uid = владелец()
+
+    def подготовка() -> None:
+        sql("update plans set listings_limit = null where code = 'free'")
+        объявления()()
+
+    итог = отправить(
+        сайт,
+        "/cabinet/listings/create",
+        подготовка,
+        снимок,
+        uid=uid,
+        env=БЕЗ_ПЕРЕВОДА,
+        method="GET",
+        headers=заголовки,
+    )
+
+    assert итог["ответ"]["status"] == 302
+    assert len(итог["база"]["listings"]) == (1 if заведён else 0)
+
+    if not заведён:
+        assert итог["ответ"]["headers"]["location"] == сайт + "/cabinet/listings"
+
+
 @pytest.mark.parametrize(("код", "валюта"), [("cn", "USD"), ("uz", "UZS")])
 def test_валюта_по_стране_компании(сайт, код, валюта):
     # ТЗ-02: иностранная компания — новое объявление сразу в долларах
@@ -676,6 +713,27 @@ def с_деталями() -> None:
             },
             # «grade» — не поле раздела (у черновика раздела нет): не меняется
             {"attributes": [ГРАДЕ]},
+        ),
+        # Деталь товара со свободным вводом — тоже без контактов
+        (
+            {
+                "category_id": "cat",
+                "attributes": {
+                    "spec_color": "серый, 99 890 123 45 67",
+                    "spec_brand": "Бренд тг: cement_uz",
+                    "spec_weight": "901234567 kg",
+                },
+            },
+            {
+                "category": True,
+                "attributes": [
+                    ГРАДЕ,
+                    (1, "spec_brand", "Бренд [•••]"),
+                    (1, "spec_color", "серый, [•••]"),
+                    ВЕС,
+                ],
+                "tag_options": ["cement", "m400", "tashkent"],
+            },
         ),
         # Поле раздела со свободным вводом: телефон и ник — «[•••]» (Н21)
         (

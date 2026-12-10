@@ -321,7 +321,10 @@ def _files(ctx: Context, company_id: int) -> list[dict[str, Any]]:
         "select * from company_documents where company_id = %s and is_public order by id",
         [company_id],
     ):
-        if not (d["type"] in MATERIAL_TYPES or d["moderation_status"] == "approved"):
+        # Как на визитке: отклонённый материал и непроверенный документ — нет
+        if d["moderation_status"] != "approved" and not (
+            d["type"] in MATERIAL_TYPES and d["moderation_status"] != "rejected"
+        ):
             continue
 
         if not (private / str(d["file_path"] or "")).is_file():

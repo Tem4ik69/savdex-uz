@@ -10,7 +10,7 @@
     {% url 'savdex_admin:accounts_user_act' original.pk as act_url %}
     {% if can_verify %}
       <li><form method="post" action="{{ act_url }}" style="display:inline">{% csrf_token %}
-        <button type="submit" name="act" value="verify" class="button" onclick="return confirm('Адрес {{ original.email }} будет считаться подтверждённым без письма. Пользователь сразу сможет публиковать объявления и открывать контакты. Убедитесь, что адрес принадлежит именно этому человеку.')">Подтвердить почту</button>
+        <button type="submit" name="act" value="verify" class="button" onclick="return confirm('Адрес {{ original.email|escapejs }} будет считаться подтверждённым без письма. Пользователь сразу сможет публиковать объявления и открывать контакты. Убедитесь, что адрес принадлежит именно этому человеку.')">Подтвердить почту</button>
       </form></li>
     {% endif %}
     {% if can_password %}
@@ -25,7 +25,7 @@
     {% endif %}
     {% if can_disable %}
       <li><form method="post" action="{{ act_url }}" style="display:inline">{% csrf_token %}
-        <button type="submit" name="act" value="disable" class="button" onclick="return confirm('Отключить аккаунт {{ original.email }}? Войти будет нельзя, адрес почты освободится для новой регистрации. Вернуть можно кнопкой «Восстановить».')">Отключить</button>
+        <button type="submit" name="act" value="disable" class="button" onclick="return confirm('Отключить аккаунт {{ original.email|escapejs }}? Войти будет нельзя, адрес почты освободится для новой регистрации. Вернуть можно кнопкой «Восстановить».')">Отключить</button>
       </form></li>
     {% endif %}
     {% if can_restore %}

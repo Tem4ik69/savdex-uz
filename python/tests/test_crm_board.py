@@ -246,6 +246,88 @@ def test_модератор_видит_сделку_без_суммы(люди):
     assert "Итого" in архив["body"] and "46 386 000" in архив["body"]
 
 
+def test_отбор_архива_только_по_видимым_полям(люди):
+    """Архив: модератор по скрытым полям не отбирает; администратор — как раньше."""
+    компания = _стройбаза()
+    _лид(
+        "Цемент М400",
+        люди["sales"],
+        company_id=компания,
+        contact_phone="+998901112233",
+        contact_email="ivan@stroybaza.uz",
+        note="Ждёт скидку от объёма",
+        lost_reason="Дорого",
+    )
+    _сделка("Поставка арматуры", люди["sales"], company_id=компания, amount=46386000)
+
+    лиды = [
+        "contact_phone__contains=901112233",
+        "contact_phone__startswith=%2B99890",
+        "contact_email__startswith=ivan",
+        "note__icontains=%D1%81%D0%BA%D0%B8%D0%B4%D0%BA%D1%83",
+        "lost_reason__exact=%D0%94%D0%BE%D1%80%D0%BE%D0%B3%D0%BE",
+    ]
+    сделки = ["amount__gte=46386000", "amount__lte=46386000", "amount=46386000"]
+
+    ответы = django(
+        люди["moderator"],
+        *[("get", f"{LEADS}archive/?{q}", None) for q in лиды],
+        *[("get", f"{DEALS}archive/?{q}", None) for q in сделки],
+    )[1:]
+
+    for q, ответ in zip(лиды + сделки, ответы, strict=True):
+        assert "Цемент М400" not in ответ["body"], q
+        assert "Поставка арматуры" not in ответ["body"], q
+
+    _, лид, мимо, сделка = django(
+        люди["admin"],
+        ("get", f"{LEADS}archive/?contact_phone__contains=901112233", None),
+        ("get", f"{LEADS}archive/?contact_phone__contains=900000000", None),
+        ("get", f"{DEALS}archive/?amount__gte=46386000", None),
+    )
+
+    assert лид["status"] == 200 and "Цемент М400" in лид["body"]
+    assert мимо["status"] == 200 and "Цемент М400" not in мимо["body"]
+    assert сделка["status"] == 200 and "Поставка арматуры" in сделка["body"]
+
+
+def test_архив_без_подробностей_поиск_порядок_и_связи(люди, monkeypatch):
+    """
+    Роль без подробностей: скрытых полей нет ни в поиске, ни в порядке, ни в
+    отборе через связанные записи.
+    """
+    from savdex.adminsite import site
+    from savdex.crm.models import Deal, Lead
+
+    for модель in (Lead, Deal):
+        раздел = site._registry[модель]
+        monkeypatch.setattr(раздел, "sees_details", lambda request: False)
+        порядок = {
+            getattr(getattr(раздел, столбец, None), "admin_order_field", столбец)
+            for столбец in раздел.get_list_display(None)
+        }
+        assert not set(раздел.detail_fields) & порядок
+        assert not set(раздел.detail_fields) & {f.lstrip("^=@") for f in раздел.search_fields}
+        assert not set(раздел.detail_fields) & {f.lstrip("-") for f in раздел.ordering}
+
+    компания = _стройбаза()
+    [(контакт,)] = sql(
+        "insert into crm_contacts (company_id, name, phone, created_at, updated_at) "
+        "values (%s, 'Скрытый Контакт', '+998907770011', now(), now()) returning id",
+        [компания],
+    )
+    _лид("Связанный лид", люди["sales"], contact_id=контакт, contact_phone="+998907770022")
+
+    ответы = django(
+        люди["moderator"],
+        ("get", f"{LEADS}archive/?contact__phone__contains=7770011", None),
+        ("get", f"{LEADS}archive/?q=7770022", None),
+    )[1:]
+
+    for ответ in ответы:
+        assert "Связанный лид" not in ответ["body"]
+
+
 def test_окно_спрашивает_поля_этапа(люди):
     _лид("Лид", люди["sales"])
 

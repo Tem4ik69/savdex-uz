@@ -66,6 +66,7 @@
         <input type="text" readonly value="{{ state.url }}" id="sx-meyos-url" aria-label="Ссылка для MEYOS" onclick="this.select()">
         <button type="button" class="button" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('sx-meyos-url').value); this.textContent='Скопировано'">Копировать</button>
       </div>
+      <p class="sx-muted">Лучше передавать ключ не в адресе, а заголовком: адрес <code>/feeds/meyos.json</code>, заголовок <code>Authorization: Bearer …</code> с ключом из ссылки (то, что после «key=»). Ссылка целиком тоже работает.</p>
       <p class="sx-muted">Ссылка — как пароль: передавайте её только MEYOS. Если она ушла не туда — выдайте новую, прежняя сразу перестанет работать.</p>
     {% else %}
       <p class="sx-muted">Пока ссылка выключена, по ней ничего не отдаётся.</p>

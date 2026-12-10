@@ -244,6 +244,32 @@ def test_выгрузка_csv(сайт, prefix, шапка, новый):
     assert строки[2].endswith(f";{новый};Первый")
 
 
+def test_выгрузка_только_публичных_контактов_видимых_компаний(сайт):
+    [(t,)] = sql("select id from companies where slug = 'target'")
+    завести(SID, {"_token": ТОКЕН, laravel_session.LOGIN_KEY: покупатель()})
+
+    def последняя() -> str:
+        д = открыть(сайт, "/cabinet/contacts/export", {СЕССИЯ: кука(СЕССИЯ, SID)})
+
+        return str(д["body"].splitlines()[-1])
+
+    sql(
+        "update company_contacts set is_public = false where company_id = %s and type = 'email'",
+        [t],
+    )
+
+    try:
+        assert последняя().startswith('"ООО «Цемент; Трейд»";"+998 90 111-22-33";;;')
+
+        for правка in ("status = 'blocked'", "deleted_at = now()"):
+            sql(f"update companies set {правка} where id = %s", [t])
+            строка = последняя()
+            sql("update companies set status = 'active', deleted_at = null where id = %s", [t])
+            assert "111-22-33" not in строка, правка
+    finally:
+        sql("update company_contacts set is_public = true where company_id = %s", [t])
+
+
 @pytest.mark.parametrize(
     ("значение", "в_файле"),
     [

@@ -23,14 +23,24 @@ from typing import Any
 from django.db import connection
 from django.http import HttpRequest, HttpResponse
 
+from savdex.contact_mask import mask_contacts, mask_fields
 from savdex.guards import allowed_writes
 from savdex.tenders.slug import numbered_slug
 from savdex.web import analytics, eloquent, transitions, ui
 from savdex.web.actions import form
 from savdex.web.cabinet import _rows, company_of, company_plan, listing_limit_message
-from savdex.web.chat_actions import _unverified, mask_contacts, mask_fields
+from savdex.web.chat_actions import _unverified
 from savdex.web.company_contact_actions import _php_boolean
-from savdex.web.forms import _store, action, back, flash, input_of, invalid, redirect
+from savdex.web.forms import (
+    _store,
+    action,
+    back,
+    flash,
+    from_other_site,
+    input_of,
+    invalid,
+    redirect,
+)
 from savdex.web.listing_actions import (
     LIFETIME_DAYS,
     _notify_company,
@@ -39,6 +49,7 @@ from savdex.web.listing_actions import (
     listings_lock,
     refuse_blocked,
 )
+from savdex.web.request import context
 from savdex.web.resume_actions import _exists
 from savdex.web.shared import Context
 from savdex.web.validation import validate
@@ -110,7 +121,20 @@ def _active(company_id: int, exclude: int | None = None) -> int:
 
 @form("GET")
 def create(request: HttpRequest) -> HttpResponse:
-    """ListingWizardController::create (verified, throttle:30,60)."""
+    """
+    ListingWizardController::create (verified, throttle:30,60).
+
+    Переход с другого сайта черновик не заводит — ведёт в «Мои
+    объявления», где есть кнопка «Создать».
+    """
+    if from_other_site(request):
+        outside = context(request, redirect=False)
+
+        if isinstance(outside, HttpResponse):
+            return outside
+
+        return redirect(outside, outside.url("/cabinet/listings"))
+
     ctx = action(request, throttle=30, throttle_minutes=60, throttle_prefix="listing-create")
 
     if (refused := _unverified(ctx)) is not None:

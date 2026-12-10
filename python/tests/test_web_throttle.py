@@ -213,6 +213,38 @@ def test_счётчик_частоты(сайт):
     assert (д["status"], д["headers"]["x-ratelimit-remaining"]) == (200, "59")
 
 
+@pytest.mark.parametrize(
+    ("path", "раздел"),
+    [
+        ("/resumes?q=склад", "resumes"),
+        ("/resume/net-takogo", "resumes"),
+        ("/it-services?q=сайт", "it-services"),
+        ("/it-services/net-takoy", "it-services"),
+        ("/tenders/net-takogo", "tenders"),
+        ("/card/AAAAAAAAAAAAAAAA", "cards"),
+    ],
+)
+def test_поиск_и_страницы_разделов_с_ограничением(сайт, path, раздел):
+    """120 в минуту, как у каталога, но счётчик раздела свой: каталогу он не мешает."""
+    ip = "203.0.113.77"
+    ключ = hashlib.sha1(f"{раздел}|{ip}".encode()).hexdigest()
+    очистить_кэш(ключ, ключ_гостя(ip))
+    laravel_cache.put(ключ, 119, 60)
+    laravel_cache.put(f"{ключ}:timer", int(time.time()) + 60, 60)
+
+    try:
+        д = открыть(сайт, path, headers={"X-Forwarded-For": ip}, env=ФАЙЛОВЫЙ)
+        assert д["status"] in (200, 404)
+        assert (д["headers"]["x-ratelimit-limit"], д["headers"]["x-ratelimit-remaining"]) == (
+            "120",
+            "0",
+        )
+        assert открыть(сайт, path, headers={"X-Forwarded-For": ip}, env=ФАЙЛОВЫЙ)["status"] == 429
+        assert laravel_cache.get(ключ_гостя(ip)) is None
+    finally:
+        очистить_кэш(ключ, ключ_гостя(ip))
+
+
 def test_вошедший_считается_по_учётной_записи(сайт):
     uid = пользователь("throttle@savdex.uz")
     куки = вход(uid)

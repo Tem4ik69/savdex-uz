@@ -1,7 +1,7 @@
 """
 Письма площадки на пяти языках (savdex.web.mail.render).
 
-Каждое письмо (verify, register_code, reset) есть на ru, en, uz, tr, zh:
+Каждое письмо (verify, register_code, reset, security) есть на ru, en, uz, tr, zh:
 без оставшихся меток __…__, с атрибутом lang своего языка, с непустой
 темой, текст у языков разный, а разметка — одна. Неизвестный язык —
 русское письмо. Без базы.
@@ -15,7 +15,7 @@ import pytest
 
 from savdex.web import locales, mail
 
-ПИСЬМА = ("verify", "register_code", "reset")
+ПИСЬМА = ("verify", "register_code", "reset", "security")
 URL = "https://savdex.uz/verify-email/7/abc?expires=1&signature=f&x=<y>"
 APP = "https://savdex.uz"
 КОД = "481516"
@@ -37,11 +37,18 @@ APP = "https://savdex.uz"
     ("reset", "uz"): "Parolni tiklash — SAVDEX",
     ("reset", "tr"): "Şifre sıfırlama — SAVDEX",
     ("reset", "zh"): "重置密码 — SAVDEX",
+    ("security", "ru"): "Безопасность учётной записи — SAVDEX",
+    ("security", "en"): "Account security — SAVDEX",
+    ("security", "uz"): "Hisob xavfsizligi — SAVDEX",
+    ("security", "tr"): "Hesap güvenliği — SAVDEX",
+    ("security", "zh"): "账户安全 — SAVDEX",
 }
 
 
 def _письмо(имя: str, lang: str | None) -> tuple[str, str, str]:
-    return mail.render(имя, url=URL, app_url=APP, lang=lang, code=КОД)
+    fields = {"EVENT": "Telegram"} if имя == "security" else None
+
+    return mail.render(имя, url=URL, app_url=APP, lang=lang, code=КОД, fields=fields)
 
 
 def _разметка(body_html: str) -> str:
@@ -69,7 +76,7 @@ def test_письмо_на_каждом_языке(имя, lang):
     assert (URL in body_text) is (имя != "register_code")
     assert f'<a href="{APP}"' in body_html and body_text.startswith(f"SAVDEX: {APP}\n")
 
-    if имя != "reset":
+    if имя not in ("reset", "security"):
         assert КОД in subject and f"# {КОД}\n" in body_text and f">{КОД}</h1>" in body_html
 
 
