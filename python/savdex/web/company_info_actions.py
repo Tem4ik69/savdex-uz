@@ -34,7 +34,7 @@ from savdex.web.company_profile_actions import (
     _unique_tin,
     changed_profile_fields,
     locked_fields,
-    mask_free_text,
+    mask_changed_text,
     normalize_tin,
     save_profile,
 )
@@ -264,7 +264,7 @@ def update(request: HttpRequest) -> HttpResponse:
         return _invalid(errors)
 
     fields = validated(data, rules)
-    mask_free_text(fields)
+    mask_changed_text(fields, company)
 
     # Пустое в обязательной колонке — без изменений (было 500)
     if "is_it_provider" in fields and fields["is_it_provider"] is None:
