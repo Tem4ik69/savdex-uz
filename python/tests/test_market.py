@@ -613,6 +613,17 @@ def test_карточка_товара(сайт, витрина):
     assert sql("select views_count from market_products where id = %s", [витрина["телефон"]]) == [
         (2,)
     ]
+    # Бета на боевом — только просмотр: карточка открывается, в базу не пишем
+    бета = открыть(
+        сайт,
+        "/market/api/product/galaxy-a55",
+        headers={"Accept": "application/json", **_посетитель()},
+        env={"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"},
+    )
+    assert бета["status"] == 200
+    assert sql("select views_count from market_products where id = %s", [витрина["телефон"]]) == [
+        (2,)
+    ]
 
 
 @нужна_база

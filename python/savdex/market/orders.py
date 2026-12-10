@@ -856,6 +856,7 @@ def _close(
         order_id,
         seller_saw=order["paid_at"] is not None or order["payment_method"] == "cash",
         refund=target == REFUND_PENDING,
+        actor=actor,
     )
 
     if order["paid_at"] is not None:

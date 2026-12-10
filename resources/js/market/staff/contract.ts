@@ -185,6 +185,17 @@ export interface PointMe {
     counts: Record<'batches' | 'issue' | 'unclaimed', number>;
 }
 
+/**
+ * Вход на экран пункта — после пароля ещё код из Telegram: пока его нет,
+ * адреса point/… отвечают 401 {message, needCode: true}.
+ * POST point/code/send → {message, ttl}; 409 {message, settings} — Telegram
+ * не привязан; 429 — рано. POST point/code/verify {code} → {message}; 422 — errors.code.
+ */
+export interface PointCodeSent {
+    message: string;
+    ttl: number;
+}
+
 export type PointTab = 'batches' | 'issue' | 'unclaimed' | 'cash';
 
 /** GET point/batches → {batches} — партии со склада в этот пункт: в пути и принятые. */

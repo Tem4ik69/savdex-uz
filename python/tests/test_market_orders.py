@@ -675,6 +675,65 @@ def test_уведомления_о_заказе(сайт, магазин):
     assert len(_уведомления(продавец)) == было
 
 
+@нужна_база
+def test_слова_сотрудника_покупателю_не_уходят(сайт, магазин):
+    """
+    Отменил сотрудник или пункт отметил отказ — покупателю общая причина на
+    его языке, а слова сотрудника остаются в заказе и его истории.
+    «Не забран за N дней» и «не оплачен» покупатель видит как раньше.
+    """
+    _, вариант = _товар(магазин["продавец"], "toys", "Пазл", "puzzle", price=30_000, stock=10)
+    администратор = _сотрудник("admin")
+    слова = "клиент странный, 901234567"
+
+    def заказ(locale: str = "ru") -> tuple[int, str, int]:
+        покупатель = _покупатель()
+        sql("update users set locale = %s where id = %s", [locale, покупатель])
+        _в_корзину(покупатель, вариант)
+        number = _json(_оформить(сайт, покупатель, 30_000))["order"]["number"]
+
+        return покупатель, number, _id(number)
+
+    def внутри(pk: int) -> bool:
+        [(причина,)] = sql("select cancel_reason from market_orders where id = %s", [pk])
+        [(заметка,)] = sql(
+            "select note from market_order_events where order_id = %s order by id desc limit 1",
+            [pk],
+        )
+
+        return слова in причина and слова in заметка
+
+    # Администратор — до отгрузки
+    покупатель, _, pk = заказ()
+    assert _шаг(администратор, pk, "cancel:cash_on_pickup", слова)["status"] == 302
+    assert _уведомления(покупатель)[-1][1] == "Причина: отменён администратором."
+    assert внутри(pk)
+
+    # Отказ в пункте — со словами сотрудника пункта, покупатель читает по-узбекски
+    покупатель, _, pk = заказ("uz")
+    _до_выдачи(pk, администратор, выдать=False)
+    assert (
+        _python(
+            "from savdex.market import warehouse\n"
+            f"print(warehouse.refuse({pk}, actor_user_id={администратор}, reason={слова!r}))"
+        )
+        == "cancelled"
+    )
+    assert _уведомления(покупатель)[-1][1] == "Sabab: qabul qilishda rad etildi."
+    assert внутри(pk)
+
+    # Не забрал в срок — причину пишет сайт, покупатель видит её целиком
+    покупатель, number, pk = заказ()
+    _до_выдачи(pk, администратор, выдать=False)
+    sql(
+        "update market_orders set ready_at = ready_at - interval '8 days' where id = %s",
+        [pk],
+    )
+    assert _manage("market_unclaimed_orders").returncode == 0
+    assert _статус(number) == "cancelled"
+    assert _уведомления(покупатель)[-1][1] == "Причина: не забран за 7 дн."
+
+
 # ── Чужое и продавец ────────────────────────────────────────────────
 
 

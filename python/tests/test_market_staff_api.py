@@ -686,6 +686,7 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
     assert сообщение["chat_id"] == "555"
     код = re.search(r"\b(\d{6})\b", сообщение["text"]).group(1)
     assert "pickup-code" not in сообщение["text"]
+    отправлен = dict(сессия)
     # В сессии — не сам код, а его отпечаток
     assert код not in json.dumps(сессия)
 
@@ -706,16 +707,50 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
     ответ, _ = запрос("point/me", сессия, method="GET")
     assert ответ["status"] == 200
 
-    # Пять неверных попыток — код сгорает, даже верный уже не подходит
-    горящий = {
-        "market_point_code": {
-            "hash": staff_api._code_hash(сотрудник, "123456"),
-            "sent": int(__import__("time").time()),
-            "tries": staff_api.POINT_CODE_TRIES,
-        }
-    }
-    ответ, _ = запрос("point/code/verify", горящий, {"code": "123456"})
+    # Пять неверных попыток — код сгорает, даже верный уже не подходит.
+    # Считает база на сотрудника, а не сессия: каждый запрос здесь — с той
+    # же сессией, какой она была сразу после отправки кода
+    sql("delete from admin_actions where user_id = %s", [сотрудник])
+    for _ in range(staff_api.POINT_CODE_TRIES):
+        ответ, _ = запрос("point/code/verify", отправлен, {"code": неверный})
+        assert _json(ответ)["errors"]["code"] == ["Неверный код."]
+
+    ответ, после = запрос("point/code/verify", отправлен, {"code": код})
     assert _json(ответ)["errors"]["code"] == ["Код истёк — запросите новый."]
+    assert "market_point_code_ok" not in после
+    # В журнале — сотрудник и что было, без самого кода
+    assert (
+        sql(
+            "select user_id, section, note, changes, subject_label from admin_actions "
+            "where action = 'point_code_failed'"
+        )
+        == [(сотрудник, "market_pickup", None, None, None)] * staff_api.POINT_CODE_TRIES
+    )
+
+    # Предел неудач за час исчерпан — новый код не шлём: его всё равно не примут
+    предел = staff_api.POINT_CODE_TRIES * staff_api.POINT_CODE_PER_HOUR
+    sql(
+        "insert into admin_actions (user_id, user_name, action, section, note, created_at) "
+        "select %s, 'x', 'point_code_failed', 'market_pickup', 'предел', "
+        "now() at time zone 'utc' from generate_series(1, %s)",
+        [сотрудник, предел - staff_api.POINT_CODE_TRIES],
+    )
+    сообщений = len(журнал_бота.read_text(encoding="utf-8").splitlines())
+    ответ, _ = запрос("point/code/send", {})
+    assert ответ["status"] == 429
+    assert _json(ответ)["message"] == "Слишком много кодов за час — попробуйте позже."
+    assert len(журнал_бота.read_text(encoding="utf-8").splitlines()) == сообщений
+    sql("delete from admin_actions where note = 'предел'")
+
+    # Новый код (отправлен позже неудач) — снова со своими попытками
+    sql(
+        "update admin_actions set created_at = created_at - interval '10 minutes' "
+        "where user_id = %s",
+        [сотрудник],
+    )
+    ответ, после = запрос("point/code/verify", отправлен, {"code": код})
+    assert ответ["status"] == 200, ответ["body"]
+    assert после["market_point_code_ok"] == сотрудник
 
     # Склад кода не просит
     assert _get_as(сайт, API + "warehouse/me", место["кладовщик"])["status"] == 200

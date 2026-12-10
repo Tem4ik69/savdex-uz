@@ -3,6 +3,7 @@
 {% block content %}
   {{ block.super }}
   {% if original %}
+    {% if screen_hint %}<div class="help">{{ screen_hint }} <a href="{{ screen_url }}">{{ screen_url }}</a></div>{% endif %}
     {% for form in stock_forms %}
       <form method="post" action="{{ act_url }}" class="module aligned" id="stock-{{ forloop.counter }}">
         {% csrf_token %}
