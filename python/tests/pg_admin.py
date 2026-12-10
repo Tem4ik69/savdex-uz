@@ -12,13 +12,10 @@ PostgreSQL со схемой из снимка (как manage.py schema), сот
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -57,7 +54,7 @@ APP_KEY = "base64:" + base64.b64encode(KEY).decode()
     "CAPTCHA_ENABLED": "false",
 }
 
-#: Django в отдельном процессе: входит по пропуску и выполняет шаги.
+#: Django в отдельном процессе: входит кукой админки и выполняет шаги.
 #: Печатает ответы JSON-ом
 ПРОБА = """
 import json, sys
@@ -68,9 +65,15 @@ from django.test import Client
 import base64
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-token, steps = sys.argv[1], json.loads(sys.argv[2])
+uid, steps = int(sys.argv[1]), json.loads(sys.argv[2])
 client = Client(HTTP_X_FORWARDED_FOR="203.0.113.7")
-out = [client.post("/py/login", {"token": token}).status_code]
+# Вход — та же кука, что ставит страница входа (savdex/adminlogin.py)
+from django.db import connection
+from savdex import bridge
+admin = bridge.load_admin(connection, uid)
+if admin is not None:
+    client.cookies[bridge.COOKIE] = bridge.session_cookie(admin.id, admin.stamp)
+out = [302 if admin is not None else 403]
 
 def upload(value):
     # Файл в шаге — {"file": имя, "b64": содержимое}; несколько — списком
@@ -89,19 +92,6 @@ for method, url, data in steps:
 
 print(json.dumps(out, ensure_ascii=False))
 """
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def пропуск(uid: int) -> str:
-    key = hmac.new(KEY, b"savdex-django-bridge-v1", hashlib.sha256).digest()
-    body = _b64(
-        json.dumps({"uid": uid, "next": "/py/admin/", "exp": int(time.time()) + 60}).encode()
-    )
-
-    return body + "." + _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
 
 
 def sql(query: str, params: list[Any] | None = None) -> list[tuple[Any, ...]]:
@@ -195,7 +185,7 @@ def django(
     env: dict[str, str] | None = None,
 ) -> list[Any]:
     вывод = subprocess.run(
-        [sys.executable, "-c", ПРОБА, пропуск(uid), json.dumps(steps)],
+        [sys.executable, "-c", ПРОБА, str(uid), json.dumps(steps)],
         cwd=PYTHON,
         env={
             **ОКРУЖЕНИЕ,
