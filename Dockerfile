@@ -40,11 +40,15 @@ WORKDIR /var/www/html
 # документы, картинки и фавикон из public/, собранный фронтенд, storage/.
 # Локальные public/storage и public/build в образ не попадают: первая —
 # ссылка на загрузки (её ставит render-entrypoint.sh), второй собирается
-# стадией assets
-COPY --chown=www-data:www-data resources/legal ./resources/legal
-COPY --chown=www-data:www-data public ./public
+# стадией assets. Владелец — root: www-data (Apache и Django) эти файлы
+# только читает, пишет он лишь в storage/. Права на чтение — явно: код мог
+# быть выписан на машине закрытым (umask 077)
+COPY resources/legal ./resources/legal
+COPY public ./public
 RUN rm -rf public/storage public/build
-COPY --from=assets --chown=www-data:www-data /app/public/build ./public/build
+COPY --from=assets /app/public/build ./public/build
+RUN find public resources \( -type d ! -perm -005 -o -type f ! -perm -004 \) \
+        -exec chmod a+rX {} +
 RUN mkdir -p storage/app/public storage/app/private storage/framework/cache/data storage/logs \
     && chown -R www-data:www-data storage
 

@@ -128,3 +128,11 @@ def test_машине_сайта_уходит_адрес_без_владельц
     assert "DJANGO_DATABASE_URL=" in сайту and "DB_URL=postgresql://savdex:" not in сайту
     assert "web:web-db.env" in выкладка_yml and "admin:app-db.env" in выкладка_yml
     assert "web:app-db.env" not in выкладка_yml
+
+
+def test_готовые_файлы_сайт_только_читает():
+    """public/ и resources/ — владельца root; www-data пишет лишь в storage/."""
+    dockerfile = (КОРЕНЬ / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "--chown" not in dockerfile
+    assert [s.split()[-1] for s in dockerfile.splitlines() if "chown -R" in s] == ["storage"]
