@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -216,18 +215,6 @@ def test_адрес_посетителя_за_caddy(tmp_path: Path, monkeypatch,
     # role.env — последним: перекрывает app.env
     compose = (КОРЕНЬ / "deploy/prod/app/compose.yml").read_text(encoding="utf-8")
     assert re.findall(r"/env/([\w-]+\.env)$", compose, re.M)[-1] == "role.env"
-
-
-def test_настройки_прокси_с_render_не_переносятся():
-    итог = subprocess.run(
-        [sys.executable, "-I", "-X", "utf8", str(СЕРВЕР / "render-env.py")],
-        input=b"APP_KEY=k\0SAVDEX_PROXY_HOPS=1\0SAVDEX_CLIENT_IP_HEADERS=x\0MAIL_HOST=m\0",
-        capture_output=True,
-        check=True,
-    )
-    строки = [s for s in итог.stdout.decode().splitlines() if not s.startswith("#")]
-
-    assert строки == ["APP_KEY='k'", "MAIL_HOST='m'"]
 
 
 def test_адрес_владельца_базы_только_у_migrate(tmp_path: Path):

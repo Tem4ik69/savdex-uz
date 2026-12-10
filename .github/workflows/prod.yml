@@ -29,12 +29,6 @@
 # - «bootstrap» — подготовить чистые машины (deploy/server/bootstrap.sh
 #   с ролями web, admin, db): Docker, файрвол, SSH по ключу, общая папка
 #   файлов (NFS) на машине базы;
-# - «настройки с Render» — перенести переменные окружения службы Render
-#   (APP_KEY, почта, оплата, Telegram…) на машины сайта и админки, по SSH
-#   и без вывода значений в журнал (deploy/server/render-env.py);
-# - «копия с Render» — база и загруженные файлы с Render на новые
-#   машины. Данные новых машин стираются, поэтому нужно ещё и слово «да»
-#   в поле подтверждения; после переезда (PROD_LIVE=true) — запрещено;
 # - каждый запуск — база (prod-db.sh, копии в S3 по расписанию), сборка
 #   образа на машине админки и отправка его на машину сайта
 #   (prod-build.sh), схема базы, админка, сайт (prod-app.sh);
@@ -53,7 +47,6 @@
 #   secrets.DEPLOY_SSH_KEY       ключ боевых машин; открытая часть — в машинах. У
 #                                тестового ключ свой (deploy/README.md, «Ключи SSH»)
 #   secrets.STAGING_PASSWORD     пароль на сайт на время репетиции (логин savdex)
-#   secrets.BACKUP_DATABASE_URL  база Render — для «копии с Render»
 #   secrets.BACKUP_PASSPHRASE    пароль шифрования копий (docs/backups.md)
 #   secrets.S3_ACCESS_KEY, S3_SECRET_KEY, vars.S3_ENDPOINT — хранилище Uztelecom
 #   secrets.HC_PING_DB, HC_PING_FILES, HC_PING_RESTORE  сигналы копий и
@@ -62,12 +55,10 @@
 #                                (машина админки, signals.env; docs/monitoring.md)
 #   vars.GRAFANA_PROM_URL, GRAFANA_PROM_USER, secrets.GRAFANA_ALLOY_TOKEN — агент
 #                                мониторинга Grafana Alloy (docs/monitoring.md)
-#   vars.RENDER_SSH              адрес SSH службы Render — настройки и файлы
 #   vars.PROD_HOST               публичный IP сети savdex-prod
 #   vars.PROD_WEB_IP, PROD_ADMIN_IP, PROD_DB_IP  частные адреса машин (10.…)
 #   vars.PROD_DOMAIN             адрес сайта; не savdex.uz — сайт под паролем
 #   vars.PROD_KNOWN_HOSTS        ключи машин (строки known_hosts) — подскажет первый запуск
-#   vars.PROD_LIVE               true после переезда: «копия с Render» запрещена
 #
 # Репозиторий публичный, журналы Actions видят все: пароли, ключи и
 # значения настроек в журнал не выводятся.
@@ -88,18 +79,6 @@ on:
         description: 'Сначала подготовить чистые машины'
         type: boolean
         default: false
-      render_env:
-        description: 'Перенести настройки (переменные окружения) с Render'
-        type: boolean
-        default: false
-      render_data:
-        description: 'Копия базы и файлов с Render (данные новых машин стираются)'
-        type: boolean
-        default: false
-      confirm:
-        description: 'Для копии с Render — напишите «да»'
-        required: false
-        default: ''
       restore_check:
         description: 'После релиза — проверить восстановление из ночной копии базы'
         type: boolean
@@ -272,10 +251,6 @@ jobs:
           persist-credentials: false
 
       - name: Проверка настроек
-        env:
-          RENDER_DATA: ${{ inputs.render_data }}
-          CONFIRM: ${{ inputs.confirm }}
-          LIVE: ${{ vars.PROD_LIVE }}
         run: |
           for name in WEB_IP ADMIN_IP DB_IP; do
             if [ -z "${!name}" ]; then
@@ -283,16 +258,6 @@ jobs:
               exit 1
             fi
           done
-          if [ "$RENDER_DATA" = true ]; then
-            if [ "$LIVE" = true ]; then
-              echo "::error::Сайт уже переехал (PROD_LIVE=true): копия с Render стёрла бы живые данные."
-              exit 1
-            fi
-            if [ "$CONFIRM" != "да" ]; then
-              echo "::error::Копия с Render стирает базу и файлы новых машин — напишите «да» в поле подтверждения."
-              exit 1
-            fi
-          fi
           echo "Адрес сайта: $SITE_DOMAIN"
 
       - name: SSH
@@ -462,82 +427,6 @@ jobs:
             ssh db "cat /opt/savdex/env/${pair#*:}" \
               | ssh "${pair%%:*}" 'umask 077; mkdir -p /opt/savdex/env; cat > /opt/savdex/env/db.env'
           done
-
-      - name: Настройки с Render
-        if: inputs.render_env
-        env:
-          RENDER_SSH: ${{ vars.RENDER_SSH }}
-          RENDER_HOST_KEY: ${{ vars.RENDER_SSH_HOST_KEY || 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFON8eay2FgHDBIVOLxWn/AWnsDJhCVvlY1igWEFoLD2' }}
-        run: |
-          set -euo pipefail
-          if [ -z "$RENDER_SSH" ]; then
-            echo "::error::Нет переменной RENDER_SSH (deploy/README.md)"
-            exit 1
-          fi
-          printf '%s %s\n' "${RENDER_SSH#*@}" "$RENDER_HOST_KEY" >> ~/.ssh/known_hosts
-          umask 077
-          ssh -o UpdateHostKeys=no "$RENDER_SSH" 'env -0' \
-            | python3 -I deploy/server/render-env.py > "$RUNNER_TEMP/app.env"
-          for host in web admin; do
-            ssh "$host" 'umask 077; cat > /opt/savdex/env/app.env' < "$RUNNER_TEMP/app.env"
-          done
-          rm -f "$RUNNER_TEMP/app.env"
-
-      - name: Копия с Render
-        if: inputs.render_data
-        env:
-          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          RENDER_SSH: ${{ vars.RENDER_SSH }}
-          RENDER_HOST_KEY: ${{ vars.RENDER_SSH_HOST_KEY || 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFON8eay2FgHDBIVOLxWn/AWnsDJhCVvlY1igWEFoLD2' }}
-        run: |
-          set -euo pipefail
-          if [ -z "$DATABASE_URL" ] || [ -z "$RENDER_SSH" ]; then
-            echo "::error::Нужны секрет BACKUP_DATABASE_URL и переменная RENDER_SSH"
-            exit 1
-          fi
-          grep -q "^${RENDER_SSH#*@} " ~/.ssh/known_hosts \
-            || printf '%s %s\n' "${RENDER_SSH#*@}" "$RENDER_HOST_KEY" >> ~/.ssh/known_hosts
-          umask 077
-
-          echo "── Сайт и админка останавливаются"
-          for host in web admin; do
-            ssh "$host" 'docker ps -q --filter label=com.docker.compose.project=savdex \
-              --filter label=com.docker.compose.service=app | xargs -r docker stop -t 40 > /dev/null'
-          done
-
-          echo "── База с Render"
-          url="$DATABASE_URL"
-          case "$url" in
-            *sslmode=*) ;;
-            *\?*) url="$url&sslmode=require" ;;
-            *) url="$url?sslmode=require" ;;
-          esac
-          image=$(sed -nE 's/^ *image: (postgres:[^ ]+)$/\1/p' deploy/prod/db/compose.yml)
-          pg=$(sed -E 's/^postgres:([0-9]+).*/\1/' <<< "$image")
-          major=$(docker run --rm -e URL="$url" "$image" sh -c 'psql -Atq "$URL" -c "show server_version_num"' | cut -c1-2)
-          echo "Render: PostgreSQL $major, новая база: $pg"
-          if [ "$major" != "$pg" ]; then
-            echo "::error::Версии PostgreSQL расходятся — поднимите её в deploy/prod/db/compose.yml."
-            exit 1
-          fi
-          docker run --rm -e URL="$url" -v "$RUNNER_TEMP:/out" "$image" \
-            sh -c 'pg_dump --format=custom --compress=9 --file=/out/prod.dump "$URL"'
-          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/prod.dump"
-          echo "Копия базы: $(( $(stat -c %s "$RUNNER_TEMP/prod.dump") / 1024 )) КБ"
-          ssh db 'install -d -m 700 /opt/savdex/restore; cat > /opt/savdex/restore/prod.dump' < "$RUNNER_TEMP/prod.dump"
-          rm -f "$RUNNER_TEMP/prod.dump"
-          ssh db 'SAVDEX_COMPOSE_FILE=/opt/savdex/src/deploy/prod/db/compose.yml SAVDEX_APP_SERVICE= \
-            bash /opt/savdex/src/deploy/server/load-db.sh /opt/savdex/restore/prod.dump'
-
-          echo "── Файлы с Render"
-          ssh -o UpdateHostKeys=no -o ServerAliveInterval=30 "$RENDER_SSH" \
-            'tar -C /var/data/storage -czf - public private' > "$RUNNER_TEMP/files.tgz"
-          gzip -t "$RUNNER_TEMP/files.tgz"
-          echo "Копия файлов: $(tar -tzf "$RUNNER_TEMP/files.tgz" | grep -vc '/$') файлов, $(( $(stat -c %s "$RUNNER_TEMP/files.tgz") / 1048576 )) МБ"
-          ssh db 'cat > /opt/savdex/restore/files.tgz' < "$RUNNER_TEMP/files.tgz"
-          rm -f "$RUNNER_TEMP/files.tgz"
-          ssh db 'SAVDEX_DATA_DIR=/srv/savdex SAVDEX_TOOL_IMAGE=postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
-            bash /opt/savdex/src/deploy/server/load-files.sh /opt/savdex/restore/files.tgz'
 
       - name: Копия базы перед релизом
         if: ${{ !inputs.no_backup }}
