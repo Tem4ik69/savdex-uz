@@ -2,7 +2,7 @@
 Свои хосты (settings.ALLOWED_HOSTS): «*» — только у разработчика.
 
 На боевом и тестовом без DJANGO_ALLOWED_HOSTS — домен из APP_URL,
-мини-сайты с поддоменами, служебные адреса Render и локальные адреса.
+мини-сайты с поддоменами и локальные адреса. Чужой Host — 400.
 Раньше умолчание было «*»: Django принимал любой Host.
 
 Настройки читаются при запуске, поэтому каждый случай — отдельный процесс.
@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from django.test import Client, override_settings
 
 PYTHON = Path(__file__).resolve().parent.parent
 КОД = "import json; from savdex import settings; print(json.dumps(settings.ALLOWED_HOSTS))"
@@ -53,7 +54,7 @@ def _хосты(**env: str) -> list[str]:
         # Боевой без списка — свой домен и локальные адреса, не «*»
         (
             {"APP_ENV": "production", "APP_URL": "https://savdex.uz"},
-            ["localhost", "127.0.0.1", "[::1]", "savdex.uz", ".onrender.com"],
+            ["localhost", "127.0.0.1", "[::1]", "savdex.uz"],
         ),
         (
             {
@@ -67,10 +68,19 @@ def _хосты(**env: str) -> list[str]:
                 "[::1]",
                 "staging.savdex.uz",
                 ".savdex.site",
-                ".onrender.com",
             ],
         ),
     ],
 )
 def test_свои_хосты(env, ждём):
     assert _хосты(**env) == ждём
+
+
+@pytest.mark.parametrize("path", ["/", "/catalog?q=a", "/up", "/py/admin/"])
+@pytest.mark.parametrize("host", ["savdex-abc.example", "savdex.uz.example"])
+def test_чужой_хост_отклоняется(path, host):
+    """Не перенаправление и не страница: Host сверяется до любого вида."""
+    with override_settings(ALLOWED_HOSTS=["savdex.uz"]):
+        ответ = Client().get(path, headers={"host": host})
+
+    assert ответ.status_code == 400

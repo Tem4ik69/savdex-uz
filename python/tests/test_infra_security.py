@@ -16,7 +16,7 @@ import pytest
 from .pg_admin import КОРЕНЬ
 
 APACHE = (КОРЕНЬ / "docker/apache-python.conf").read_text()
-ЗАПУСК = (КОРЕНЬ / "docker/render-entrypoint.sh").read_text()
+ЗАПУСК = (КОРЕНЬ / "docker/entrypoint.sh").read_text()
 
 
 def test_заголовки_безопасности():
@@ -92,7 +92,7 @@ def test_сайт_не_запускается_с_паролем_владельц
 
 
 def test_сайт_не_запускается_с_адресом_владельца_в_настройках(tmp_path: Path):
-    # Тот же адрес под другим именем — в настройках, перенесённых с Render
+    # Тот же адрес под другим именем — в настройках приложения (app.env)
     for имя in ("DATABASE_URL", "TARGET_DB_URL"):
         итог = выкладка(
             tmp_path / имя, "web", f"DJANGO_DATABASE_URL={РОЛЬ}\n", app_env=f"{имя}={ВЛАДЕЛЕЦ}\n"

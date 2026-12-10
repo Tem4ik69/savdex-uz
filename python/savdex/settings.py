@@ -47,8 +47,8 @@ def _derived(label: str) -> str | None:
 
     Не сам APP_KEY: ключ Laravel шифрует его куки, и общий секрет на
     два разных алгоритма — способ однажды разлогинить всех и не понять
-    почему. HMAC с меткой даёт независимый ключ, а заводить на Render
-    ещё одну секретную переменную не нужно: APP_KEY там уже есть.
+    почему. HMAC с меткой даёт независимый ключ, а заводить ещё
+    одну секретную переменную не нужно: APP_KEY в настройках уже есть.
     """
     import hashlib
     import hmac
@@ -72,13 +72,13 @@ SECRET_KEY_IS_REAL = bool(os.environ.get("DJANGO_SECRET_KEY") or _app_key())
 # Отладка — только на машине разработчика: local или testing. Любое
 # другое значение (опечатка «prod», «stage») — боевой режим, а не
 # страница ошибки с настройками и кусками кода у посетителя. Без APP_ENV —
-# local: образ (Dockerfile) и Render задают production сами
+# local: образ (Dockerfile) задаёт production сам
 DEBUG = os.environ.get("APP_ENV", "local") in ("local", "testing")
 
 # Ключ разработчика известен всем: им же подписаны куки сообщений, токены
 # отписки и коды Telegram — на боевом их подделал бы кто угодно. Без
-# настоящего ключа боевой сайт не запускается (render-entrypoint создаёт
-# APP_KEY сам, если его нет в панели)
+# настоящего ключа боевой сайт не запускается (docker/entrypoint.sh создаёт
+# APP_KEY сам, если его нет в настройках)
 if not DEBUG and not SECRET_KEY_IS_REAL:
     from django.core.exceptions import ImproperlyConfigured
 
@@ -91,9 +91,8 @@ def _allowed_hosts() -> list[str]:
     """
     Свои хосты. Заданы в DJANGO_ALLOWED_HOSTS — они. Иначе «*» только у
     разработчика; на боевом и тестовом — домен из APP_URL, мини-сайты
-    (MICROSITE_DOMAIN с поддоменами), служебные адреса Render (с них —
-    переход на свой домен) и локальные адреса для проверок изнутри.
-    Раньше умолчание было «*»: любой Host.
+    (MICROSITE_DOMAIN с поддоменами) и локальные адреса для проверок
+    изнутри. Раньше умолчание было «*»: любой Host.
     """
     from urllib.parse import urlsplit
 
@@ -124,25 +123,21 @@ def _allowed_hosts() -> list[str]:
     if microsites := (os.environ.get("MICROSITE_DOMAIN") or "").strip().lower():
         hosts.append("." + microsites)
 
-    # Служебные адреса хостинга: с них CanonicalHost (web/fallback.py)
-    # уводит на свой домен — для этого запрос должен дойти до Django
-    hosts.append(".onrender.com")
-
     return hosts
 
 
 ALLOWED_HOSTS = _allowed_hosts()
 
-# За Apache и балансировщиком Render: HTTPS снимается снаружи, до Django
-# запрос доходит по HTTP. Какой был исходный протокол, говорит заголовок
-# X-Forwarded-Proto от Render — Apache передаёт его как есть. Без этого
+# За Caddy и Apache: HTTPS снимает Caddy, до Django запрос доходит
+# по HTTP. Какой был исходный протокол, говорит заголовок
+# X-Forwarded-Proto от Caddy — Apache передаёт его как есть. Без этого
 # Django считал бы каждый запрос небезопасным и строил ссылки на http://
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Защита на боевом (savdex/web/headers.py — то, чего Django не ставит сам):
 # - HTTPS принудительно: http:// — 301 на https://. Кроме проверки
-#   здоровья Render (/up, /py/up): она ходит внутрь по HTTP и редирект
-#   сочла бы падением службы;
+#   здоровья контейнера (/up, /py/up): она ходит внутрь по HTTP, и
+#   редирект на https:// она сочла бы падением сайта;
 # - HSTS на год: браузер сам идёт по HTTPS. Без includeSubDomains и
 #   preload — поддомены и мини-сайты не связаны обещанием навсегда;
 # - чужим сайтам встраивать страницы площадки нельзя (кликджекинг):
@@ -178,9 +173,8 @@ def _database() -> dict[str, Any]:
 
     DJANGO_DATABASE_URL — собственная роль Python в PostgreSQL (чтение
     всего, запись только того, что заявлено в guards.SHARED_WRITES);
-    Laravel эту переменную не читает, поэтому на Render её можно задать
-    для всей службы, не трогая сайт. DATABASE_URL — адрес, переданный
-    явно, или то, что даёт хостинг. Переменные DB_* — то, что стоит
+    Laravel эту переменную не читал, поэтому её завели рядом, не трогая
+    сайт. DATABASE_URL — адрес, переданный явно. Переменные DB_* — то, что стоит
     в .env у разработчика. Порядок именно такой: чем уже и явнее, тем
     раньше.
     """
@@ -208,7 +202,7 @@ def _database() -> dict[str, Any]:
 
 DATABASES = {"default": _database()}
 
-# Процесс админки (SAVDEX_ROLE=admin, docker/render-entrypoint.sh):
+# Процесс админки (SAVDEX_ROLE=admin, docker/entrypoint.sh):
 # запрос к базе дольше двух минут обрывает сама база. gunicorn ждёт
 # ответа 130 секунд и убивает поток, но запрос в PostgreSQL после этого
 # идёт дальше и держит строки и соединение — у сайта та же база.
@@ -272,8 +266,8 @@ MIDDLEWARE = [
     "savdex.web.fallback.NulPathMiddleware",
     # «База отвечает медленно» — полсекунды запросов на странице (как у Laravel)
     "savdex.web.slowdb.SlowDatabaseMiddleware",
-    # Служебный адрес Render — на свой домен (CanonicalHost, этап 8)
-    "savdex.web.fallback.CanonicalHostMiddleware",
+    # Чужой Host — 400 сразу, раньше админки и статики
+    "savdex.web.fallback.KnownHostMiddleware",
     # Маркетплейс на своём адресе (MARKET_DOMAIN): страницы с корня,
     # прочее — на основной адрес (savdex/market/domain.py)
     "savdex.market.domain.MarketHostMiddleware",
@@ -382,8 +376,8 @@ def _log_level() -> str:
     }.get(level, "INFO")
 
 
-# В stderr, как у Laravel (LOG_CHANNEL=stderr): на Render видно
-# в одном потоке с логами PHP, и порядок событий не надо восстанавливать
+# В stderr (LOG_CHANNEL=stderr): всё — в журнале контейнера (docker logs),
+# в одном потоке с Apache, и порядок событий не надо восстанавливать
 # по двум разным местам
 LOGGING = {
     "version": 1,

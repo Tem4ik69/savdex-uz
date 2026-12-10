@@ -27,7 +27,7 @@ pytestmark = нужна_база
 @pytest.fixture(autouse=True, scope="module")
 def _роль_django() -> None:
     """
-    Роль savdex_django, как на Render: снимок и миграции выдают ей права.
+    Роль savdex_django, как на серверах: снимок и миграции выдают ей права.
     На машине разработчика она обычно уже есть, в чистой базе CI — нет.
     """
     sql(

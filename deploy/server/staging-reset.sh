@@ -88,7 +88,7 @@ if ! wait_healthy; then
 fi
 
 echo "── Демо-данные"
-# Под владельцем базы — как разовый запуск migrate (docker/render-entrypoint.sh)
+# Под владельцем базы — как разовый запуск migrate (docker/entrypoint.sh)
 compose exec -T -u www-data app sh -c \
     'cd /var/www/html && DJANGO_DATABASE_URL="$DB_URL" python/.venv/bin/python python/manage.py demo'
 

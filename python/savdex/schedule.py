@@ -3,7 +3,7 @@
 раз в сутки в свой час или каждые N часов.
 
 У Laravel задачу раз в сутки запускает schedule:work; здесь — команда
-manage.py schedule (цикл в docker/render-entrypoint.sh), проверка раз в
+manage.py schedule (цикл в docker/entrypoint.sh), проверка раз в
 минуту. Какой день каждая задача уже прошла, помнит файл
 (SAVDEX_SCHEDULE_STATE, иначе storage/app/schedule.json):
 

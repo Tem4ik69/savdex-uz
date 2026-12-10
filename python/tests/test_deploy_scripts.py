@@ -165,7 +165,7 @@ def _роль(tmp_path: Path, роль: str) -> tuple[dict[str, str], Path]:
         db += "DB_URL=postgresql://savdex:p@10.0.1.30:5432/savdex\n"
     db += "DJANGO_DATABASE_URL=postgresql://savdex_django:p@10.0.1.30:5432/savdex\n"
     (env_dir / "db.env").write_text(db, encoding="utf-8")
-    # Число прокси, приехавшее с Render
+    # Прежнее число прокси, оставшееся в app.env
     (env_dir / "app.env").write_text("APP_KEY=x\nSAVDEX_PROXY_HOPS='1'\n", encoding="utf-8")
 
     bin_dir = tmp_path / "bin"

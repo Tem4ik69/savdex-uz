@@ -77,7 +77,7 @@ if [ ! -s "$ENV_DIR/app.env" ]; then
         echo "APP_ENV=staging"
         echo "APP_KEY=base64:$(openssl rand -base64 32)"
         echo "DB_CONNECTION=pgsql"
-        # Владелец базы — для схемы при запуске (render-entrypoint),
+        # Владелец базы — для схемы при запуске (docker/entrypoint.sh),
         # роль Django — для самого сайта
         echo "DB_URL=postgresql://savdex:${POSTGRES_PASSWORD}@db:5432/savdex"
         echo "DJANGO_DATABASE_URL=postgresql://savdex_django:${DJANGO_DB_PASSWORD}@db:5432/savdex"

@@ -54,7 +54,7 @@ def test_остальное_остаётся_сайту(path):
 
 
 def test_процесс_админки_запускается_на_своём_порту():
-    скрипт = (КОРЕНЬ / "docker/render-entrypoint.sh").read_text()
+    скрипт = (КОРЕНЬ / "docker/entrypoint.sh").read_text()
 
     assert re.search(
         r"run_forever 5 \"Админка[^\"]*\" env SAVDEX_ROLE=admin \S+/gunicorn savdex\.wsgi \\\n"

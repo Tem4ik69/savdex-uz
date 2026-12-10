@@ -9,7 +9,7 @@
 /python/savdex/schema.py @nsayfullaev2007-dev @Tem4ik69
 
 # Код, который при выкладке работает с базой под её владельцем (разовый
-# migrate: docker/render-entrypoint.sh, py_owner), — точка входа и основные
+# migrate: docker/entrypoint.sh, py_owner), — точка входа и основные
 # файлы команд schema, seed, reslug и admin; общий код, который они
 # подключают, здесь не перечислен. schema.py — выше.
 /python/manage.py @Tem4ik69 @nsayfullaev2007-dev

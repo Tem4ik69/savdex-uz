@@ -92,12 +92,12 @@ def label(attributes: Mapping[str, Any], basename: str, key: Any) -> str:  # noq
     return f"{basename} #{key}"
 
 
-#: Заголовки с адресом посетителя, которые ставит край сети (Cloudflare
-#: перед Render) поверх присланного клиентом. Читаются, только если
-#: запрос пришёл с адреса Cloudflare (CLOUDFLARE_NETWORKS): в обход
-#: Cloudflare — напрямую на *.onrender.com или на сервер без него —
-#: заголовок пишет сам посетитель. True-Client-IP не читается: без
-#: тарифа Enterprise Cloudflare пропускает присланный клиентом как есть.
+#: Заголовки с адресом посетителя, которые ставит край сети (Cloudflare)
+#: поверх присланного клиентом. Читаются, только если запрос пришёл с
+#: адреса Cloudflare (CLOUDFLARE_NETWORKS): без Cloudflare или в обход его
+#: заголовок пишет сам посетитель. Перед машинами Uztelecom Cloudflare нет,
+#: и выкладка чтение выключает (deploy/server). True-Client-IP не читается:
+#: без тарифа Enterprise Cloudflare пропускает присланный клиентом как есть.
 #: SAVDEX_CLIENT_IP_HEADERS — свой список через запятую, пусто — не читать
 CLIENT_IP_HEADERS = "CF-Connecting-IP"
 
@@ -184,8 +184,8 @@ def client_ip(request: HttpRequest | None) -> str | None:
     """
     Адрес посетителя — для журнала, сессий и замков от перебора.
 
-    Render не чистит присланный клиентом X-Forwarded-For, а дописывает к
-    нему справа: самый левый адрес (как Request::ip() у Laravel с
+    Прокси может не чистить присланный клиентом X-Forwarded-For, а
+    дописывать к нему справа: самый левый адрес (как Request::ip() у Laravel с
     trustProxies('*')) посетитель выбирает сам и обходит замок по IP.
     Поэтому сначала — заголовок края сети (CF-Connecting-IP), если
     запрос пришёл с адреса Cloudflare, затем X-Forwarded-For с заданным

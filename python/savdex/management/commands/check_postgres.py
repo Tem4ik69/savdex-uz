@@ -17,13 +17,12 @@ from django.db.utils import OperationalError
 from savdex.checks import Report, inspect, reason
 from savdex.console import table
 
-# То, чего из SQL не видно. Список тот же, что у PHP-версии: человек
-# должен различать «проверено» и «проверить нечем»
-PANEL = (
-    "регион базы совпадает с регионом сервиса (потом не поменять);",
-    "тариф платный, с бэкапами (бесплатная база удаляется через 30 дней);",
-    "в Access Control только нужные адреса, без 0.0.0.0/0;",
-    "адрес базы у службы Django совпадает с адресом у службы Laravel.",
+# То, чего из SQL не видно: человек должен различать «проверено»
+# и «проверить нечем»
+ON_SERVERS = (
+    "база слушает только частный адрес своей машины, из интернета закрыта;",
+    "резервные копии снимаются и восстанавливаются (docs/backups.md);",
+    "у сайта и админки в /opt/savdex/env/db.env — адрес одной и той же базы.",
 )
 
 
@@ -75,9 +74,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"  {line}")
 
         self.stdout.write("")
-        self.stdout.write("Из SQL не видно, это смотрите в панели Render:")
+        self.stdout.write("Из SQL не видно, это проверьте на машинах (deploy/README.md):")
 
-        for line in PANEL:
+        for line in ON_SERVERS:
             self.stdout.write(f"  • {line}")
 
         self.stdout.write("")

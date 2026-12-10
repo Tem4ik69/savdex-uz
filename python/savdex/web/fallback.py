@@ -6,8 +6,7 @@ Laravel сам, без маршрута в правилах Apache.
   исключений в bootstrap/app.php (savdex/web/views.error, «голая»: без
   сессии — посредники группы web на несовпавшем маршруте не работают);
   у разделов Django /py/… — свои страницы Django;
-- CanonicalHost — со служебного адреса Render (*.onrender.com) на домен
-  из APP_URL, тем же адресом целиком, 301; кроме /up и не GET/HEAD;
+- чужой Host и нулевой байт в адресе — 400;
 - адреса бывшей панели Filament (/admin, /admin/login, /admin/python,
   /admin/…) — в админку Django; служебные адреса Livewire и Filament — 404.
 """
@@ -15,22 +14,12 @@ Laravel сам, без маршрута в правилах Apache.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
-from urllib.parse import urlsplit
 
-from django.http import (
-    HttpRequest,
-    HttpResponse,
-    HttpResponseBadRequest,
-    HttpResponsePermanentRedirect,
-)
+from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 from django.http import HttpResponseRedirect as Redirect
 
 log = logging.getLogger("savdex")
-
-#: CanonicalHost::HOSTING_SUFFIX
-HOSTING_SUFFIX = ".onrender.com"
 
 
 # ── Ошибки ───────────────────────────────────────────────────────────
@@ -88,11 +77,7 @@ def server_error(request: HttpRequest) -> HttpResponse:
         )
 
 
-# ── Канонический хост ────────────────────────────────────────────────
-
-
-def _canonical() -> str:
-    return (os.environ.get("APP_URL") or "").rstrip("/")
+# ── Негодные запросы ─────────────────────────────────────────────────
 
 
 class NulPathMiddleware:
@@ -126,35 +111,21 @@ def _nul_in_input(request: HttpRequest) -> bool:
     return False
 
 
-class CanonicalHostMiddleware:
-    """CanonicalHost: служебный адрес хостинга — на свой домен, адрес целиком."""
+class KnownHostMiddleware:
+    """
+    Чужой Host — 400 до всего остального. Django сверяет его со своим
+    списком (ALLOWED_HOSTS) только там, где код спрашивает адрес, а вход
+    в админку и статика отвечают раньше, чем до этого доходит дело.
+    """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        target = self._target(request)
-
-        if target is not None:
-            return HttpResponsePermanentRedirect(target)
+        # Не из списка — DisallowedHost, Django отвечает 400
+        request.get_host()
 
         return self.get_response(request)
-
-    def _target(self, request: HttpRequest) -> str | None:
-        if request.method not in ("GET", "HEAD") or request.path in ("/up", "/py/up"):
-            return None
-
-        host = request.get_host().rsplit(":", 1)[0].lower()
-
-        if not host.endswith(HOSTING_SUFFIX):
-            return None
-
-        canonical = _canonical()
-
-        if canonical == "" or urlsplit(canonical).hostname == host:
-            return None
-
-        return canonical + request.get_full_path()
 
 
 # ── Бывшая панель Filament ───────────────────────────────────────────

@@ -76,5 +76,5 @@ docker/                   Apache перед Django, скрипт запуска 
 Образ (`Dockerfile`) — Debian с Apache, Python и собранным фронтендом.
 Apache отдаёт готовые файлы из `public/`, остальное передаёт Django
 (gunicorn); рядом — задачи по расписанию, машинный перевод и сверка денег
-(`docker/render-entrypoint.sh`). Сборку и запуск контейнера целиком
+(`docker/entrypoint.sh`). Сборку и запуск контейнера целиком
 проверяет CI (`.github/workflows/docker.yml`).

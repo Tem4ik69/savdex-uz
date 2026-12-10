@@ -39,7 +39,7 @@ WORKDIR /var/www/html
 # Нужное Django из корня репозитория (settings.LARAVEL_ROOT): юридические
 # документы, картинки и фавикон из public/, собранный фронтенд, storage/.
 # Локальные public/storage и public/build в образ не попадают: первая —
-# ссылка на загрузки (её ставит render-entrypoint.sh), второй собирается
+# ссылка на загрузки (её ставит docker/entrypoint.sh), второй собирается
 # стадией assets. Владелец — root: www-data (Apache и Django) эти файлы
 # только читает, пишет он лишь в storage/. Права на чтение — явно: код мог
 # быть выписан на машине закрытым (umask 077)
@@ -73,9 +73,9 @@ RUN cd python \
 COPY docker/apache-python.conf /etc/apache2/conf-available/savdex-python.conf
 COPY docker/apache-site.conf /etc/apache2/sites-available/savdex.conf
 RUN a2enconf savdex-python && a2ensite savdex
-COPY docker/render-entrypoint.sh /usr/local/bin/render-entrypoint
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 COPY docker/apache2-foreground /usr/local/bin/apache2-foreground
-RUN chmod +x /usr/local/bin/render-entrypoint /usr/local/bin/apache2-foreground
+RUN chmod +x /usr/local/bin/entrypoint /usr/local/bin/apache2-foreground
 
 # CACHE_STORE=file — счётчики ограничений частоты (python/savdex/web/
 # throttle.py) живут только в файловом кэше: забытая переменная не
@@ -87,5 +87,5 @@ ENV APP_ENV=production \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-ENTRYPOINT ["render-entrypoint"]
+ENTRYPOINT ["entrypoint"]
 CMD ["apache2-foreground"]
