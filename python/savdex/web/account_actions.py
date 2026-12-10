@@ -1027,6 +1027,8 @@ def delete_account(request: HttpRequest) -> HttpResponse:
                 [now, now, user["company_id"], user["company_id"]],
             )
 
+    # И на остальных устройствах: учётку восстановят — старые входы не оживут
+    session.end_user_sessions(int(user["id"]), keep=store.id)
     store.invalidate()
     store.regenerate_token()
     flash(ctx, "success", ctx.t("messages.settings.account_deleted"))

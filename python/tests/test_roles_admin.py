@@ -147,6 +147,8 @@ def test_роль_и_личные_права(люди):
         ({}, ("grant/", {"email": "client@example.com", "admin_role": "moderator"}), True),
         (МОДЕРАТОР, ("{pk}/act/", {"act": "role", "admin_role": "admin"}), True),
         (МОДЕРАТОР, ("{pk}/act/", {"act": "rights", "grant": ["payments.view"]}), True),
+        # Доступ сняли: вернут — прежние входы не оживут
+        (МОДЕРАТОР, ("{pk}/act/", {"act": "access"}), True),
         # Форма «Пользователи»: права те же — вход остаётся
         (МОДЕРАТОР, (ФОРМА, {"admin_role": "moderator"}), False),
         (МОДЕРАТОР, (ФОРМА, {"admin_role": "admin"}), True),

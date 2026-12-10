@@ -1032,6 +1032,22 @@ def _с_номером(номер: str) -> Callable[[], None]:
     return run
 
 
+def test_смс_сброса_на_номер_без_плюса(сайт, telnyx):
+    """Полный узбекский номер, вписанный без «+», — тот же номер: код уходит."""
+    from .test_sms import ЗАПРОСЫ
+
+    ЗАПРОСЫ.clear()
+    отправить(
+        сайт,
+        "/forgot-password/sms",
+        подготовка(_с_номером("998 90 111 22 33")),
+        body={"phone": "+998901112233"},
+        env=_смс(telnyx),
+    )
+
+    assert [з["body"]["phone_number"] for з in ЗАПРОСЫ] == ["+998901112233"]
+
+
 @pytest.mark.parametrize(("номер", "другой"), НЕПОЛНОЕ_СОВПАДЕНИЕ)
 @pytest.mark.parametrize(
     ("путь", "поле"), [("/forgot-password/sms", "phone"), ("/forgot-password/find", "login")]

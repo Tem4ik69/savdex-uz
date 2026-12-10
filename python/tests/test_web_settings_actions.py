@@ -175,14 +175,20 @@ def без_телефона() -> None:
     sql("update users set phone = null, phone_verified_at = null where email = 'person@savdex.uz'")
 
 
+def с_пустым_телефоном() -> None:
+    без_телефона()
+    sql("update users set phone = '' where email = 'person@savdex.uz'")
+
+
+@pytest.mark.parametrize("учётка_до", [без_телефона, с_пустым_телефоном])
 @pytest.mark.parametrize("phone", [None, "", "  "])
-def test_язык_без_телефона(сайт, phone):
-    """Пришёл по почте, телефона нет — язык и имя меняются и так."""
+def test_язык_без_телефона(сайт, phone, учётка_до):
+    """Пришёл по почте, телефона нет — язык и имя меняются и так, без пароля."""
     body = {**ВЕРНО, "phone": phone} if phone is not None else БЕЗ_ПОЛЯ
     итог = отправить(
         сайт,
         "/cabinet/settings/profile",
-        без_телефона,
+        учётка_до,
         снимок,
         uid=учётка("person@savdex.uz"),
         body=body,

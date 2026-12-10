@@ -256,10 +256,9 @@ def write(user: User, values: dict[str, Any], *, password: str | None = None) ->
     blocking = (
         user.pk is not None and values.get("status") == "blocked" and was.get("status") != "blocked"
     )
-    # Доступ в админку, роль или личные права стали другими — тоже все
-    # входы: новые права получает только тот, кто войдёт заново
-    rights = _rights({**was, **values})
-    granting = user.pk is not None and rights is not None and rights != _rights(was)
+    # Доступ в админку, роль или личные права стали другими (или их сняли) —
+    # тоже все входы: права получает только тот, кто войдёт заново
+    granting = user.pk is not None and _rights({**was, **values}) != _rights(was)
 
     # Подтверждён был прежний номер, а не новый
     if (

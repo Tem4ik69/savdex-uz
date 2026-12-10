@@ -125,13 +125,14 @@ def owner_of(phone: str) -> dict[str, Any] | None:
     normalize). Код из SMS доказывает только тот номер, на который ушёл:
     совпасть он должен целиком, а номер учётки — быть записан с «+» и
     кодом страны (так его пишет само подтверждение), иначе неизвестно,
-    чей это номер.
+    чей это номер. Без «+» годится только полный узбекский: 998 и 9 цифр.
     """
     from savdex.web.cabinet import _rows
 
     rows = _rows(
         "select * from users where phone_verified_at is not null and deleted_at is null"
-        " and btrim(phone) like '+%%' and '+' || regexp_replace(phone, '\\D', '', 'g') = %s"
+        " and (btrim(phone) like '+%%' or regexp_replace(phone, '\\D', '', 'g') ~ '^998[0-9]{9}$')"
+        " and '+' || regexp_replace(phone, '\\D', '', 'g') = %s"
         " order by id limit 1",
         [phone],
     )

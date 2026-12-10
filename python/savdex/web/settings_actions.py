@@ -73,7 +73,7 @@ def profile(request: HttpRequest) -> HttpResponse:
 
     changes = {"name": data["name"], "phone": data.get("phone"), "locale": data["locale"]}
 
-    moved = changes["phone"] != user["phone"]
+    moved = (changes["phone"] or None) != (user["phone"] or None)
 
     # Смена номера сбрасывает подтверждение: подтверждён был старый
     if moved:
