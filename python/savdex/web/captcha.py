@@ -33,7 +33,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from savdex import laravel_cache
-from savdex.audit import client_ip
+from savdex.audit import client_network
 from savdex.web import session, throttle
 from savdex.web.request import context
 
@@ -212,13 +212,10 @@ def challenge(request: HttpRequest) -> HttpResponse:
         return JsonResponse({"message": "no_session"}, status=503)
 
     if laravel_cache.is_file_store():
-        ip = client_ip(request) or ""
-        limit = "captcha:" + hashlib.sha1(ip.encode()).hexdigest()
+        limit = "captcha:" + hashlib.sha1(client_network(request).encode()).hexdigest()
 
-        if throttle.too_many(limit, MAX_PER_MINUTE):
+        if not throttle.take(limit, MAX_PER_MINUTE):
             return JsonResponse({"message": "too_many"}, status=429)
-
-        throttle.hit(limit)
 
     text = code()
     started[0].put(_key(purpose), {"answer": text, "expires": int(time.time()) + TTL_SECONDS})

@@ -120,25 +120,26 @@ def login_page(request: HttpRequest) -> HttpResponse:
 
     throttle = LoginThrottle(email, client_ip(request) or "")
 
-    if throttle.locked():
+    if not throttle.claim(_agent(request)):
         return _page(request, email=email, error=_lockout(ctx, throttle), status=422)
 
     if throttle.needs_captcha():
+        throttle.release()
+
         return _page(request, email=email, error=VIA_SITE, status=422)
 
     user = guard.attempt(ctx, email, password)
-    admin = bridge.load_admin(connections["default"], int(user["id"])) if user is not None else None
     must_change = user is not None and bool(user.get("must_change_password"))
 
     # User::canAccessPanel: администратор и активен; с выданным паролем
     # пускаем — дальше смена пароля
     if user is None or not user["is_admin"] or user["status"] != "active":
-        throttle.record_failure(_agent(request))
-
         return _page(request, email=email, error=WRONG, status=422)
 
     store = _session(ctx)
     guard.login(ctx, store, user, bool(data.get("remember")))
+    # После входа: отпечаток — уже с токеном «запомнить меня»
+    admin = bridge.load_admin(connections["default"], int(user["id"]))
     throttle.record_success(_agent(request))
     store.migrate()
 

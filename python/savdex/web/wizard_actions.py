@@ -23,12 +23,13 @@ from typing import Any
 from django.db import connection
 from django.http import HttpRequest, HttpResponse
 
+from savdex.contact_mask import mask_contacts, mask_fields
 from savdex.guards import allowed_writes
 from savdex.tenders.slug import numbered_slug
 from savdex.web import analytics, eloquent, transitions, ui
 from savdex.web.actions import form
 from savdex.web.cabinet import _rows, company_of, company_plan, listing_limit_message
-from savdex.web.chat_actions import _unverified, mask_contacts, mask_fields
+from savdex.web.chat_actions import _unverified
 from savdex.web.company_contact_actions import _php_boolean
 from savdex.web.forms import (
     _store,

@@ -207,6 +207,31 @@ def test_контакты_в_описании_за_раскрытием(сайт
     assert итог["база"] == [("Цемент оптом. Звоните [•••], [•••]",)]
 
 
+def test_контакты_в_своей_категории_и_сайте(сайт):
+    """Своя категория — без контактов, как описание; «Сайт» — не ссылка на мессенджер."""
+
+    def сохранить(**поля: str) -> dict[str, Any]:
+        итог = отправить(
+            сайт,
+            "/cabinet/company",
+            сброс(),
+            lambda: sql("select custom_category from companies where slug = 'mine'"),
+            uid=учётка("owner@savdex.uz"),
+            body={**ВЕРНО, **поля},
+            method="PATCH",
+            headers=inertia(),
+        )
+
+        return {"база": итог["база"], "сессия": итог["сессия"]["payload"]}
+
+    assert сохранить(custom_category="Смеси 90 123 45 67")["база"] == [("Смеси [•••]",)]
+
+    for адрес_сайта in ("https://t.me/cement_uz", "https://api.whatsapp.com/send"):
+        ошибки = json.loads(сохранить(website=адрес_сайта)["сессия"])["errors"]
+        [текст] = ошибки["default"]["messages"]["website"]
+        assert текст.startswith("Укажите адрес сайта")
+
+
 def test_сотрудник_профиль_не_правит(сайт):
     """Профиль компании правит владелец; сотруднику — 403, ничего не записано."""
 
@@ -260,6 +285,45 @@ def test_заполненное_кроме_реквизитов_меняется
     assert сессия["success"] == "Данные компании сохранены"
     assert моя[2:7] == ("Цемент Трейд", None, "301234567", _страна("kz"), 2015)
     assert sql("select website from companies where slug = 'mine'") == [("https://cement.uz",)]
+
+
+def test_проверенный_фрилансер_меняет_имя(сайт):
+    """У фрилансера имя меняется прямо в профиле — проверка снимается и здесь."""
+
+    def подготовка() -> None:
+        сброс()()
+        sql(
+            "update companies set legal_form = 'freelancer', verification_level = 2, "
+            "verified_at = now() where slug = 'mine'"
+        )
+
+    def сохранить(имя: str) -> tuple[dict[str, Any], int]:
+        итог = отправить(
+            сайт,
+            "/cabinet/company",
+            подготовка,
+            снимок,
+            uid=учётка("owner@savdex.uz"),
+            body={"name": имя, "phone": "+998 90 123-45-67"},
+            method="PATCH",
+            headers=inertia(),
+        )
+        [(уровень,)] = sql("select verification_level from companies where slug = 'mine'")
+
+        return json.loads(итог["сессия"]["payload"]), int(уровень)
+
+    try:
+        сессия, уровень = сохранить("Цемент Трейд")
+        assert уровень == 2 and сессия["success"] == "Данные компании сохранены"
+
+        сессия, уровень = сохранить("Иван Петров")
+        assert уровень == 0 and "проверит компанию заново" in сессия["warning"]
+        assert "success" not in сессия
+    finally:
+        sql(
+            "update companies set legal_form = 'legal', phone = null, verification_level = 0, "
+            "verified_at = null where slug = 'mine'"
+        )
 
 
 @pytest.mark.parametrize("форма", ["individual", "freelancer"])

@@ -1,0 +1,19 @@
+SAVDEX: __APP_URL__
+
+# Hello!
+
+A change was made in your SAVDEX account settings:
+
+__EVENT__
+
+Open: __URL__
+
+If this was you, no action is needed. If it wasn’t you, change your password in settings right away and contact support.
+
+Regards,
+SAVDEX
+
+If you're having trouble clicking the "Open" button, copy and paste the URL below
+into your web browser: [__URL__](__URL__)
+
+© __YEAR__ SAVDEX. All rights reserved.

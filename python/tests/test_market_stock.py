@@ -233,6 +233,8 @@ def место(сайт) -> dict[str, Any]:
         "выдающий": выдающий,
         "чужой_выдающий": чужой_выдающий,
         "админ": сотрудник("admin"),
+        # Раздел пункта из администраторов открыт только суперадмину
+        "старший": _staff("superadmin", "superadmin-point@savdex.uz"),
     }
 
 
@@ -542,9 +544,11 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     пункт_отгрузки = f"/py/admin/market/pointshipment/{отгрузка}/"
     assert журнал("created")["subject_label"] == отгрузка_номер
 
-    # Принять в пункте до отправки нельзя; отправляет склад, не пункт
-    assert "уже недоступно" in _действие(место["выдающий"], пункт_отгрузки, do="deliver")["body"]
-    assert "уже недоступно" in _действие(место["выдающий"], пункт_отгрузки, do="ship")["body"]
+    # Принять в пункте до отправки нельзя; отправляет склад, не пункт. Действия
+    # пункта в админке — у суперадмина: сотруднику пункта здесь только
+    # просмотр (test_сотрудник_пункта_в_админке_только_смотрит)
+    assert "уже недоступно" in _действие(место["старший"], пункт_отгрузки, do="deliver")["body"]
+    assert "уже недоступно" in _действие(место["старший"], пункт_отгрузки, do="ship")["body"]
     assert "уехала: заказов 1" in _действие(место["кладовщик"], склад_отгрузки, do="ship")["body"]
     assert _статус(number) == "in_transit"
     # Склад сам у себя приёмку в пункте не отмечает; чужой пункт отгрузку не видит
@@ -552,7 +556,7 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     _, чужой = django(место["чужой_выдающий"], ("post", пункт_отгрузки + "act/", {"do": "deliver"}))
     assert чужой["status"] == 403 and _статус(number) == "in_transit"
 
-    принята = _действие(место["выдающий"], пункт_отгрузки, do="deliver")
+    принята = _действие(место["старший"], пункт_отгрузки, do="deliver")
     assert "принята: заказов 1" in принята["body"]
     assert _статус(number) == "ready"
     # Остаток не тронут: товар наш, просто в пункте
@@ -585,7 +589,7 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     assert _get_as(сайт, f"/market/api/orders/{number}", _покупатель())["status"] == 404
 
     карточка = f"/py/admin/market/pointorder/{pk}/"
-    _, страница = django(место["выдающий"], ("get", карточка + "change/", None))
+    _, страница = django(место["старший"], ("get", карточка + "change/", None))
     assert "Выдать заказ" in страница["body"] and "100 000 сум" in страница["body"]
     # Имени покупателя пункт не видит
     [(имя,)] = sql("select name from users where id = %s", [покупатель])
@@ -598,16 +602,16 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     неверный = "000000" if код != "000000" else "111111"
 
     for попытка in range(1, warehouse.CODE_ATTEMPTS):
-        ответ = _действие(место["выдающий"], карточка, do="issue", code=неверный)
+        ответ = _действие(место["старший"], карточка, do="issue", code=неверный)
         assert "Код неверный" in ответ["body"]
         assert sql(
             "select status, pickup_code_attempts from market_orders where id = %s", [pk]
         ) == [("ready", попытка)]
 
-    закрыт = _действие(место["выдающий"], карточка, do="issue", code=неверный)
+    закрыт = _действие(место["старший"], карточка, do="issue", code=неверный)
     assert "на паузе" in закрыт["body"]
     # Пока закрыто — и верный код не проходит; каждая неудача — в журнале
-    assert "на паузе" in _действие(место["выдающий"], карточка, do="issue", code=код)["body"]
+    assert "на паузе" in _действие(место["старший"], карточка, do="issue", code=код)["body"]
     assert _статус(number) == "ready"
     assert sql(
         "select count(*) from admin_actions where action = 'pickup_code_failed' "
@@ -639,20 +643,20 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     ) == [(0, None)]
     assert журнал("unblocked")["subject_label"] == number
 
-    выдан = _действие(место["выдающий"], карточка, do="issue", code=f" {код[:3]} {код[3:]} ")
+    выдан = _действие(место["старший"], карточка, do="issue", code=f" {код[:3]} {код[3:]} ")
     assert f"Заказ {number} выдан" in выдан["body"]
     assert sql(
         "select status, issued_by, pickup_code_attempts, pickup_code_locked_until "
         "from market_orders where id = %s",
         [pk],
-    ) == [("issued", место["выдающий"], 0, None)]
+    ) == [("issued", место["старший"], 0, None)]
     # Резерв снят, остаток — движением «issue» со склада отгрузки
     assert _остатки(данные["вариант"]) == (8, 0, 8)
     assert sql(
         "select warehouse_id, kind, quantity, actor_user_id from market_stock_movements "
         "where order_id = %s",
         [pk],
-    ) == [(место["склад"], "issue", -2, место["выдающий"])]
+    ) == [(место["склад"], "issue", -2, место["старший"])]
     assert sql("select sold_count from market_products where id = %s", [данные["товар"]]) == [(2,)]
     assert sql(
         "select sum(amount) from market_ledger where order_id = %s and account = 'cash_collected'",
@@ -660,9 +664,42 @@ def test_отгрузка_и_выдача_по_коду(сайт, место):
     ) == [(ЦЕНА * 2 * 100,)]
     assert журнал("status_changed")["section"] == "market_pickup"
     # Повтор — «уже недоступно», второй раз не списывает
-    assert "уже недоступно" in _действие(место["выдающий"], карточка, do="issue", code=код)["body"]
+    assert "уже недоступно" in _действие(место["старший"], карточка, do="issue", code=код)["body"]
     assert _остатки(данные["вариант"]) == (8, 0, 8)
     _склады_сходятся()
+
+
+@нужна_база
+def test_склад_ведёт_в_админке_только_свои_заказы(сайт, место):
+    """Шаги сборки в админке — по тому же условию, что на экране склада: свой склад."""
+    данные = _продавец_и_товар(stock=3)
+    _, number, pk = _заказ(сайт, данные["вариант"])
+    карточка = f"/py/admin/market/order/{pk}/"
+
+    def шаг(uid: int, решение: str) -> tuple[str, str]:
+        """Карточка до шага и статус после него."""
+        _, страница, ответ = django(
+            uid,
+            ("get", карточка + "change/", None),
+            ("post", карточка + "decide/", {"decision": решение}),
+        )
+        assert (страница["status"], ответ["status"]) == (200, 302)
+
+        return страница["body"], _статус(number)
+
+    # Товар — на складе кладовщика: у чужого кнопки нет, шаг не проходит
+    страница, статус = шаг(место["чужой_кладовщик"], "to:cash_on_pickup:assembling")
+    assert "В сборку" not in страница and статус == "cash_on_pickup"
+    страница, статус = шаг(место["кладовщик"], "to:cash_on_pickup:assembling")
+    assert "В сборку" in страница and статус == "assembling"
+
+    # Собирает тот склад, который начал
+    страница, статус = шаг(место["чужой_кладовщик"], "assemble:assembling:assembled")
+    assert "Собран (мест" not in страница and статус == "assembling"
+    assert шаг(место["кладовщик"], "assemble:assembling:assembled")[1] == "assembled"
+
+    # Администратору — любой заказ; заодно собранный не уедет в чужой проверке
+    assert шаг(место["админ"], "cancel:assembled")[1] == "cancelled"
 
 
 @нужна_база
@@ -742,9 +779,10 @@ def test_невостребованные_закрываются_и_едут_н�
     assert причина == "не забран за 7 дн."
     assert "заказов: 0." in _manage("market_unclaimed_orders").stdout
 
-    # Обратно на склад: собирает и отправляет пункт, принимает склад
+    # Обратно на склад: собирает и отправляет за пункт суперадмин (сотрудник
+    # пункта — на своём экране), принимает склад
     _, создана = django(
-        место["выдающий"],
+        место["старший"],
         (
             "post",
             "/py/admin/market/pointshipment/add/",
@@ -764,7 +802,7 @@ def test_невостребованные_закрываются_и_едут_н�
     ) == sorted([при_получении, картой])
     assert (
         "уехала"
-        in _действие(место["выдающий"], f"/py/admin/market/pointshipment/{обратно}/", do="ship")[
+        in _действие(место["старший"], f"/py/admin/market/pointshipment/{обратно}/", do="ship")[
             "body"
         ]
     )
@@ -786,7 +824,7 @@ def test_невостребованные_закрываются_и_едут_н�
     assert (
         "выдан"
         in _действие(
-            место["выдающий"], f"/py/admin/market/pointorder/{свежий}/", do="issue", code=код
+            место["старший"], f"/py/admin/market/pointorder/{свежий}/", do="issue", code=код
         )["body"]
     )
     assert _остатки(данные["вариант"]) == (4, 0, 4)
@@ -931,6 +969,157 @@ def test_склад_и_пункт_в_своих_разделах(сайт, ме�
     assert [о["status"] for о in ответы] == [200, 200]
 
 
+def _пункт_заказа(pk: int) -> int:
+    [(номер,)] = sql("select pickup_point_id from market_orders where id = %s", [pk])
+
+    return int(номер)
+
+
+@нужна_база
+def test_отбор_только_по_видимым_полям(сайт, место):
+    """Чего роль не видит в списке и карточке, по тому в адресе списка не отбирают."""
+    данные = _продавец_и_товар(stock=3)
+    _, number, pk = _заказ(сайт, данные["вариант"])
+    _до_выдачи(pk, место["кладовщик"], выдать=False)
+    заказы = "/py/admin/market/order/"
+    пункт = "/py/admin/market/pointorder/"
+    суммы = ("total__gte=1", "items_total__gte=1", "delivery_total=0", "commission_total__gte=0")
+
+    for uid, раздел, отборы in (
+        (сотрудник("support"), заказы, суммы),
+        (место["кладовщик"], заказы, суммы),
+        (
+            место["выдающий"],
+            пункт,
+            (
+                *суммы,
+                "buyer_user_id__gte=1",
+                "paid_at__isnull=True",
+                "cancel_reason__isnull=True",
+                "cash_reconciled_ref__isnull=True",
+                "cash_reconciled_by__isnull=True",
+                "pickup_code_attempts=0",
+                "created_at__gte=2020-01-01",
+            ),
+        ),
+    ):
+        открыто, по_номеру, *закрыто = django(
+            uid,
+            ("get", раздел, None),
+            ("get", f"{раздел}?number={number}", None),
+            *(("get", f"{раздел}?{отбор}", None) for отбор in отборы),
+        )[1:]
+        assert number in открыто["body"] and number in по_номеру["body"]
+
+        for отбор, ответ in zip(отборы, закрыто, strict=True):
+            assert number not in ответ["body"], (раздел, отбор)
+
+    # По видимому пункт отбирает: номер, статус, пункт, оплата, даты
+    for ответ in django(
+        место["выдающий"],
+        *(
+            ("get", f"{пункт}?{отбор}&number={number}", None)
+            for отбор in (
+                "status=ready",
+                "pickup_point__id__exact=" + str(_пункт_заказа(pk)),
+                "ready_at__isnull=False",
+                "issued_at__isnull=True",
+                "issued_by__isnull=True",
+            )
+        ),
+    )[1:]:
+        assert number in ответ["body"]
+
+    # Администратор суммы видит — и отбирает по ним как раньше
+    есть, нет = django(
+        место["админ"],
+        ("get", f"{заказы}?total__gte=1&number={number}", None),
+        ("get", f"{заказы}?total__lt=1&number={number}", None),
+    )[1:]
+    assert есть["status"] == 200 and f"/{pk}/change/" in есть["body"]
+    assert нет["status"] == 200 and f"/{pk}/change/" not in нет["body"]
+
+
+@нужна_база
+def test_сотрудник_пункта_в_админке_только_смотрит(сайт, место):
+    """
+    Действия сотрудника пункта — только на экране пункта; в админке своё он
+    видит, но кнопок нет, а отправленная форма ничего не меняет: подсказка с
+    адресом экрана. Суперадмину, который видит все места, кнопки остаются.
+    """
+    данные = _продавец_и_товар(stock=3)
+    _, едет_номер, едет = _заказ(сайт, данные["вариант"])
+    покупатель, ждёт_номер, ждёт = _заказ(сайт, данные["вариант"])
+    _до_выдачи(ждёт, место["кладовщик"], выдать=False)
+    assert (
+        _python(
+            "from savdex.market import orders, warehouse\n"
+            f"pk, uid = {едет}, {место['кладовщик']}\n"
+            "assert orders.advance(pk, 'cash_on_pickup', actor_user_id=uid)\n"
+            "assert orders.assemble(pk, 1, actor_user_id=uid)\n"
+            f"sid, _, _ = warehouse.shipment_create({место['склад']}, {место['пункт']}, "
+            "'to_point', actor_user_id=uid, only=[pk])\n"
+            "warehouse.shipment_ship(sid, actor_user_id=uid)\n"
+            "print('ok')"
+        )
+        == "ok"
+    )
+    [(отгрузка,)] = sql(
+        "select shipment_id from market_shipment_orders where order_id = %s", [едет]
+    )
+    код = _json(_get_as(сайт, f"/market/api/orders/{ждёт_номер}", покупатель))["order"][
+        "pickupCode"
+    ]
+    заказ, партия = (
+        f"/py/admin/market/pointorder/{ждёт}/",
+        f"/py/admin/market/pointshipment/{отгрузка}/",
+    )
+    действий = sql("select count(*) from admin_actions")
+
+    # Смотреть — можно, кнопок нет, адрес экрана — на карточке и в списке
+    страницы = django(
+        место["выдающий"],
+        ("get", заказ + "change/", None),
+        ("get", партия + "change/", None),
+        ("get", "/py/admin/market/pointorder/", None),
+        ("get", "/py/admin/market/pointshipment/", None),
+    )[1:]
+
+    for страница in страницы:
+        assert страница["status"] == 200
+        assert "только просмотр" in страница["body"] and "/market/point" in страница["body"]
+        assert 'name="do"' not in страница["body"]
+
+    # Отправленная форма ничего не делает
+    for адрес_записи, поля in (
+        (заказ, {"do": "issue", "code": код}),
+        (заказ, {"do": "refuse"}),
+        (партия, {"do": "deliver"}),
+    ):
+        ответ = _действие(место["выдающий"], адрес_записи, **поля)
+        assert ответ["status"] == 302 and "только просмотр" in ответ["body"]
+
+    _, новая_форма, новая = django(
+        место["выдающий"],
+        ("get", "/py/admin/market/pointshipment/add/", None),
+        (
+            "post",
+            "/py/admin/market/pointshipment/add/",
+            {"warehouse": str(место["склад"]), "pickup_point": str(место["пункт"])},
+        ),
+    )
+    assert новая_форма["status"] == новая["status"] == 403
+    assert (_статус(едет_номер), _статус(ждёт_номер)) == ("in_transit", "ready")
+    assert sql("select count(*) from admin_actions") == действий
+
+    # Суперадмин, который видит все места, — как раньше
+    _, у_админа, партия_у_админа = django(
+        место["старший"], ("get", заказ + "change/", None), ("get", партия + "change/", None)
+    )
+    assert "Выдать заказ" in у_админа["body"] and "только просмотр" not in у_админа["body"]
+    assert "Отгрузку приняли" in партия_у_админа["body"]
+
+
 @нужна_база
 def test_отказ_при_получении(сайт, место):
     данные = _продавец_и_товар(stock=3)
@@ -938,7 +1127,7 @@ def test_отказ_при_получении(сайт, место):
     _до_выдачи(pk, место["кладовщик"], выдать=False)
     карточка = f"/py/admin/market/pointorder/{pk}/"
 
-    отказ = _действие(место["выдающий"], карточка, do="refuse")
+    отказ = _действие(место["старший"], карточка, do="refuse")
     assert "отказ при получении" in отказ["body"]
     assert _статус(number) == "cancelled"
     assert sql("select cancel_reason from market_orders where id = %s", [pk]) == [
@@ -947,4 +1136,4 @@ def test_отказ_при_получении(сайт, место):
     # Резерв снят, остаток — на месте: товар поедет на склад с невостребованными
     assert _остатки(данные["вариант"]) == (3, 0, 3)
     assert журнал("cancelled")["section"] == "market_pickup"
-    assert "уже недоступно" in _действие(место["выдающий"], карточка, do="refuse")["body"]
+    assert "уже недоступно" in _действие(место["старший"], карточка, do="refuse")["body"]

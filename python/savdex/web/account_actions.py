@@ -35,6 +35,7 @@ from savdex.web import (
     locales,
     mail,
     messaging,
+    password_check,
     password_rule,
     session,
     verification,
@@ -114,6 +115,12 @@ def force_password(request: HttpRequest) -> HttpResponse:
     """ForcePasswordController::update (auth, throttle:10,60,password-forced)."""
     ctx = action(request, throttle=10, throttle_minutes=60, throttle_prefix="password-forced")
     assert ctx.user is not None
+
+    # Без текущего пароля — только вместо выданного (как и сама страница):
+    # остальным — «Сменить пароль» в кабинете
+    if not ctx.user["must_change_password"]:
+        return _to(ctx, "/cabinet")
+
     data = input_of(request)
 
     if errors := _new_password_errors(ctx, data):
@@ -166,8 +173,8 @@ def change_password(request: HttpRequest) -> HttpResponse:
 
     user = _row(ctx.user["id"])
 
-    if not guard.check(_string(data["current_password"]), user["password"]):
-        return _with_errors(ctx, {"current_password": [ctx.t("messages.settings.password_wrong")]})
+    if wrong := password_check.problem(ctx, user, data["current_password"]):
+        return _with_errors(ctx, {"current_password": [wrong]})
 
     if guard.check(str(data["password"]), user["password"]):
         return _with_errors(ctx, {"password": [ctx.t("messages.auth.password_same")]})
@@ -441,16 +448,18 @@ def _found(ctx: Context) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def _send_reset_sms(phone: str, known: bool = True) -> None:
+def _send_reset_sms(phone: str) -> None:
     """
-    Код в SMS — только на подтверждённый номер (known=False — проверить
-    здесь), не заблокированный пятью неверными кодами и в пределах суток:
-    каждое SMS платное.
+    Код в SMS — только на номер, который целиком подтверждён в учётке
+    (sms.owner_of), не заблокированный пятью неверными кодами и в пределах
+    суток: каждое SMS платное.
     """
     from savdex.web import sms
 
-    if (known or sms.verified_user(phone) is not None) and (
-        sms.locked_minutes(phone) == 0 and not sms.daily_limit_reached(phone)
+    if (
+        sms.owner_of(phone) is not None
+        and sms.locked_minutes(phone) == 0
+        and not sms.daily_limit_reached(phone)
     ):
         sms.send_code(phone)
 
@@ -633,9 +642,7 @@ def forgot_sms(request: HttpRequest) -> HttpResponse:
     store.put(SESSION_RESET_LOGIN, phone)
     store.put(SESSION_RESET_PHONE, phone)
 
-    return _sent(
-        ctx, ctx.t("messages.auth.reset_sent_sms"), lambda: _send_reset_sms(phone, known=False)
-    )
+    return _sent(ctx, ctx.t("messages.auth.reset_sent_sms"), lambda: _send_reset_sms(phone))
 
 
 @form()
@@ -673,7 +680,8 @@ def forgot_sms_confirm(request: HttpRequest) -> HttpResponse:
     if (locked := code_lock.locked_message(ctx, target)) is not None:
         return _with_errors(ctx, {"sms_code": [locked]})
 
-    user = sms.verified_user(phone) if phone is not None else None
+    # Код доказывает номер, на который ушёл, — учётка нужна ровно с ним
+    user = sms.owner_of(phone) if phone is not None else None
 
     if phone is None or user is None or not sms.check_code(phone, code):
         if phone is None or user is None:
@@ -951,7 +959,7 @@ def _string(value: Any) -> str:  # noqa: ANN401
 @form()
 def delete_account(request: HttpRequest) -> HttpResponse:
     """
-    SettingsController::destroy (auth): пароль ещё раз; у владельца
+    SettingsController::destroy (auth): пароль ещё раз (password_check); у владельца
     объявления компании — в архив; выход, мягкое удаление, сессия заново.
     Почта, подтверждённый телефон, ИНН и ПИНФЛ освобождаются: с ними можно
     зарегистрироваться заново (компания — если в ней больше никого).
@@ -971,8 +979,8 @@ def delete_account(request: HttpRequest) -> HttpResponse:
 
     user = _row(ctx.user["id"])
 
-    if not guard.check(_string(data["password"]), user["password"]):
-        return _with_errors(ctx, {"password": [ctx.t("messages.settings.password_wrong")]})
+    if wrong := password_check.problem(ctx, user, data["password"]):
+        return _with_errors(ctx, {"password": [wrong]})
 
     now = _stamp(eloquent.now())
 
@@ -1019,6 +1027,8 @@ def delete_account(request: HttpRequest) -> HttpResponse:
                 [now, now, user["company_id"], user["company_id"]],
             )
 
+    # И на остальных устройствах: учётку восстановят — старые входы не оживут
+    session.end_user_sessions(int(user["id"]), keep=store.id)
     store.invalidate()
     store.regenerate_token()
     flash(ctx, "success", ctx.t("messages.settings.account_deleted"))

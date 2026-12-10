@@ -1,7 +1,8 @@
 """
 Профиль в настройках на Django: имя, телефон
 (шаблон PHP, смена номера сбрасывает подтверждение), язык (в профиль и
-в сессию), проверка ввода; у администратора — строка журнала.
+в сессию), проверка ввода; у администратора — строка журнала. Телефон и
+Telegram меняются с текущим паролем и письмом хозяину учётки.
 
 Нужен PostgreSQL (SAVDEX_PARITY_PG_URL); общая часть — в web_site.py.
 """
@@ -19,7 +20,7 @@ from savdex import laravel_session
 
 from .pg_admin import sql, нужна_база, свежая_база
 from .test_web_forms import SID, ТОКЕН, inertia, отправить, учётка
-from .web_site import СЕССИЯ, адрес, завести, кука, открыть
+from .web_site import ПАРОЛЬ, СЕССИЯ, адрес, завести, кука, открыть
 
 pytestmark = нужна_база
 
@@ -81,7 +82,7 @@ def снимок() -> Any:
         (ВЕРНО, ("Азиз Каримов", "+998 90 111-22-33", True, "uz", True)),
         # Другой номер — подтверждение сброшено
         (
-            {**ВЕРНО, "phone": "+998 (91) 222 33 44"},
+            {**ВЕРНО, "phone": "+998 (91) 222 33 44", "current_password": ПАРОЛЬ},
             ("Азиз Каримов", "+998 (91) 222 33 44", False, "uz", True),
         ),
         # Ничего не изменилось — строку не трогают
@@ -174,14 +175,20 @@ def без_телефона() -> None:
     sql("update users set phone = null, phone_verified_at = null where email = 'person@savdex.uz'")
 
 
+def с_пустым_телефоном() -> None:
+    без_телефона()
+    sql("update users set phone = '' where email = 'person@savdex.uz'")
+
+
+@pytest.mark.parametrize("учётка_до", [без_телефона, с_пустым_телефоном])
 @pytest.mark.parametrize("phone", [None, "", "  "])
-def test_язык_без_телефона(сайт, phone):
-    """Пришёл по почте, телефона нет — язык и имя меняются и так."""
+def test_язык_без_телефона(сайт, phone, учётка_до):
+    """Пришёл по почте, телефона нет — язык и имя меняются и так, без пароля."""
     body = {**ВЕРНО, "phone": phone} if phone is not None else БЕЗ_ПОЛЯ
     итог = отправить(
         сайт,
         "/cabinet/settings/profile",
-        без_телефона,
+        учётка_до,
         снимок,
         uid=учётка("person@savdex.uz"),
         body=body,
@@ -267,6 +274,7 @@ def test_отвязка(сайт, admin):
         lambda: (привязан(), sql("update users set is_admin = %s where id = %s", [admin, uid])),
         снимок_telegram,
         uid=uid,
+        body={"current_password": ПАРОЛЬ},
         method="DELETE",
         headers=inertia(),
     )
@@ -286,7 +294,7 @@ def test_привязка_уводит_к_боту(сайт, monkeypatch):
         inertia(),
         env={**БОТ, "CACHE_STORE": "file"},
         method="POST",
-        body="{}",
+        body=json.dumps({"current_password": ПАРОЛЬ}),
         content_type="application/json",
     )
 
@@ -403,7 +411,7 @@ def test_код_из_смс_в_профиле(сайт, telnyx, отправле
         _телефон,
         uid=uid,
         данные={"settings": {"sms_phone": отправлен}},
-        body={"sms_code": код},
+        body={"sms_code": код, "current_password": ПАРОЛЬ},
         env=_смс(telnyx),
     )
     сессия = json.loads(итог["сессия"]["payload"])
@@ -415,3 +423,133 @@ def test_код_из_смс_в_профиле(сайт, telnyx, отправле
         assert "sms_phone" not in сессия.get("settings", {})
     else:
         assert list(сессия["errors"]["default"]["messages"]) == ["sms_code"]
+
+
+# ── Текущий пароль и письмо о смене ─────────────────────────────────
+
+НОВЫЙ_НОМЕР = {"name": "Азиз", "phone": "+998 91 222-33-44", "locale": "uz"}
+
+#: Что меняет доступ: адрес, способ, данные, что сделать до, что в письме
+СМЕНЫ: dict[str, tuple[str, str, dict[str, Any], Callable[[], None], str | None]] = {
+    "номер": (
+        "/cabinet/settings/profile",
+        "PATCH",
+        НОВЫЙ_НОМЕР,
+        человек(),
+        # Язык письма — профиля, уже новый
+        "Telefon raqami o‘zgartirildi.",
+    ),
+    "код из SMS": (
+        "/cabinet/settings/phone/confirm",
+        "POST",
+        {"sms_code": "12345"},
+        lambda: (
+            человек()(),
+            sql("update users set phone_verified_at = null where email = 'person@savdex.uz'"),
+        )[0],
+        "Подтверждён номер телефона",
+    ),
+    "привязка": ("/cabinet/settings/telegram", "POST", {}, человек(), None),
+    "отвязка": ("/cabinet/settings/telegram", "DELETE", {}, привязан, "Telegram отвязан."),
+}
+
+
+def _доступ() -> Any:
+    return sql(
+        "select phone, phone_verified_at is not null, telegram_chat_id from users "
+        "where email = 'person@savdex.uz'"
+    )
+
+
+def _сменить(
+    сайт: str, telnyx: str, журнал: Any, смена: str, пароль: dict[str, Any], неверных: int = 0
+) -> tuple[dict[str, Any], Any]:
+    """Итог формы и доступ до неё; счёт неверных паролей — неверных."""
+    import time
+
+    from savdex import laravel_cache
+
+    path, method, body, шаг, _ = СМЕНЫ[смена]
+    uid = учётка("person@savdex.uz", email_verified_at="2026-09-01 10:00:00", status="active")
+    было: list[Any] = []
+
+    def подготовить() -> None:
+        шаг()
+        было.append(_доступ())
+        счёт = {"failures": неверных, "until": int(time.time()) + 600}
+        laravel_cache.put(f"password_check.{uid}", счёт, 600)
+
+    итог = отправить(
+        сайт,
+        path,
+        подготовить,
+        _доступ,
+        uid=uid,
+        данные={"settings": {"sms_phone": "+998901112233"}},
+        body={**body, **пароль},
+        method=method,
+        env={**БОТ, **_смс(telnyx), "MAIL_MAILER": "log", "MAIL_LOG_PATH": str(журнал)},
+    )
+
+    return итог, было[0]
+
+
+@pytest.mark.parametrize(
+    ("пароль", "неверных", "ошибка"),
+    [
+        ({}, 0, "Введите пароль для подтверждения"),
+        ({"current_password": "не-тот"}, 0, "Неверный пароль"),
+        # Десять неверных за час — и верный не принимается
+        (
+            {"current_password": ПАРОЛЬ},
+            10,
+            "Слишком много неверных попыток. Попробуйте снова через 10 мин.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("смена", СМЕНЫ)
+def test_доступ_меняют_с_паролем(сайт, telnyx, tmp_path, смена, пароль, неверных, ошибка):
+    журнал = tmp_path / "mail.log"
+    итог, было = _сменить(сайт, telnyx, журнал, смена, пароль, неверных)
+    сессия = json.loads(итог["сессия"]["payload"])
+
+    assert сессия["errors"]["default"]["messages"] == {"current_password": [ошибка]}
+    assert "t.me" not in str(итог["ответ"]["headers"])
+    assert итог["база"] == было
+    assert not журнал.exists()
+
+
+@pytest.mark.parametrize("смена", СМЕНЫ)
+def test_письмо_о_смене_доступа(сайт, telnyx, tmp_path, смена):
+    """Сменили — письмо на почту учётки; нового номера в нём нет."""
+    from .test_web_register_actions import _письма, _разбор
+
+    журнал = tmp_path / "mail.log"
+    итог, было = _сменить(сайт, telnyx, журнал, смена, {"current_password": ПАРОЛЬ}, 9)
+    текст = СМЕНЫ[смена][4]
+
+    if текст is None:
+        # Привязку завершает бот — и письмо шлёт он (test_web_telegram_webhook.py)
+        assert "t.me" in str(итог["ответ"]["headers"]) and not журнал.exists()
+
+        return
+
+    assert итог["база"] != было
+    [письмо] = [_разбор(п) for п in _письма(журнал.read_text(encoding="utf-8"))]
+    assert письмо["to"] == "person@savdex.uz"
+    assert текст in письмо["text"] and "/cabinet/settings" in письмо["text"]
+    assert "222" not in письмо["text"]
+
+
+def test_без_подтверждённой_почты_письма_нет(tmp_path):
+    from savdex.web import security_mail
+
+    журнал = tmp_path / "mail.log"
+    адресат = {"email": "person@savdex.uz", "email_verified_at": None, "locale": "ru"}
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MAIL_MAILER", "log")
+        patch.setenv("MAIL_LOG_PATH", str(журнал))
+        security_mail.letter(адресат, security_mail.PHONE_CHANGED)()
+
+    assert not журнал.exists()

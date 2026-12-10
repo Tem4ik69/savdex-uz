@@ -1015,7 +1015,7 @@ def _keys(request: HttpRequest) -> tuple[str, str]:
 
     from savdex import audit
 
-    ip = hashlib.sha1((audit.client_ip(request) or "").encode()).hexdigest()
+    ip = hashlib.sha1(audit.client_network(request).encode()).hexdigest()
 
     return f"market-pay:{ip}", f"market-pay-auth:{ip}"
 

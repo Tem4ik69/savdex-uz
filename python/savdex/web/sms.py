@@ -93,9 +93,11 @@ def verified_elsewhere(phone: str, user_id: int | None = None) -> bool:
 
 def verified_user(raw: str) -> dict[str, Any] | None:
     """
-    Учётка с этим подтверждённым номером — для входа и «Забыли пароль».
-    Сначала номер целиком (с кодом страны); не нашёлся — без кода страны
-    («90 123 45 67»): по концу номера, если такая учётка одна.
+    Учётка по номеру, как его набрал человек, — для входа по паролю и
+    первого шага «Забыли пароль». Сначала номер целиком (с кодом страны);
+    не нашёлся — без кода страны («90 123 45 67»): по концу номера, если
+    такая учётка одна. Код из SMS по такому совпадению не шлют и не
+    сверяют — для этого owner_of.
     """
     from savdex.web.cabinet import _rows
 
@@ -113,6 +115,27 @@ def verified_user(raw: str) -> dict[str, Any] | None:
     if not rows and len(digits) >= 9:
         rows = _rows(query + "like %s order by id limit 2", ["%" + digits])
         rows = rows if len(rows) == 1 else []
+
+    return rows[0] if rows else None
+
+
+def owner_of(phone: str) -> dict[str, Any] | None:
+    """
+    Учётка, у которой подтверждён ровно этот номер (международный вид,
+    normalize). Код из SMS доказывает только тот номер, на который ушёл:
+    совпасть он должен целиком, а номер учётки — быть записан с «+» и
+    кодом страны (так его пишет само подтверждение), иначе неизвестно,
+    чей это номер. Без «+» годится только полный узбекский: 998 и 9 цифр.
+    """
+    from savdex.web.cabinet import _rows
+
+    rows = _rows(
+        "select * from users where phone_verified_at is not null and deleted_at is null"
+        " and (btrim(phone) like '+%%' or regexp_replace(phone, '\\D', '', 'g') ~ '^998[0-9]{9}$')"
+        " and '+' || regexp_replace(phone, '\\D', '', 'g') = %s"
+        " order by id limit 1",
+        [phone],
+    )
 
     return rows[0] if rows else None
 

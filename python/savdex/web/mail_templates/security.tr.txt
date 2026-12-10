@@ -1,0 +1,19 @@
+SAVDEX: __APP_URL__
+
+# Merhaba!
+
+SAVDEX hesabınızın ayarlarında bir değişiklik yapıldı:
+
+__EVENT__
+
+Aç: __URL__
+
+Bunu siz yaptıysanız bir şey yapmanız gerekmez. Siz yapmadıysanız hemen ayarlardan şifrenizi değiştirin ve destek ekibine yazın.
+
+Saygılarımızla,
+SAVDEX
+
+«Aç» düğmesi çalışmazsa aşağıdaki bağlantıyı kopyalayıp
+tarayıcınızın adres çubuğuna yapıştırın: [__URL__](__URL__)
+
+© __YEAR__ SAVDEX. Tüm hakları saklıdır.

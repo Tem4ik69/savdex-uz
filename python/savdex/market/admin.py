@@ -1082,9 +1082,9 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
     """
     Заказы: поля только смотреть. «В сборку» ставит сотрудник с правом
     market_orders.moderate (администратор) или market_stock.moderate
-    (склад) кнопкой под карточкой; дальше заказ ведут отгрузки (в пути, в
-    пункте) и выдача по коду (warehouse_admin.py). Администратор может
-    ещё и отменить заказ до отгрузки (склад — нет).
+    (склад, только заказам своего склада) кнопкой под карточкой; дальше
+    заказ ведут отгрузки (в пути, в пункте) и выдача по коду
+    (warehouse_admin.py). Администратор может ещё и отменить заказ до отгрузки (склад — нет).
     Только POST с CSRF, только через orders.advance и
     orders.staff_cancel (условный переход, резерв и обратная проводка),
     каждое действие — строка журнала. Поддержка и склад видят состав и
@@ -1143,13 +1143,23 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
         return admin.can(self.decide_ability) or admin.can(STOCK_ABILITY)
 
     def decisions_for(self, request: HttpRequest, obj: Order) -> list[tuple[str, str, bool]]:
-        """Склад ставит «в сборку» и «собран», но не отменяет и не открывает ввод кода."""
+        """
+        Склад ставит «в сборку» и «собран», но не отменяет и не открывает ввод
+        кода — и только заказам своего склада: то же условие, что на экране
+        склада (warehouse.picking_sql).
+        """
         found = self.decisions(obj)
+        admin = _admin_of(request)
 
-        if _admin_of(request).can(self.decide_ability):
+        if admin.can(self.decide_ability):
             return found
 
-        return [item for item in found if item[0].startswith(("to:", "assemble:"))]
+        steps = [item for item in found if item[0].startswith(("to:", "assemble:"))]
+
+        if not steps or not warehouse.picks(obj.pk, warehouse.places_of(admin.id).warehouses):
+            return []
+
+        return steps
 
     def decide(
         self,
@@ -1239,6 +1249,16 @@ class OrderAdmin(DecisionsMixin, SavdexModelAdmin):
 
     def sees_details(self, request: HttpRequest) -> bool:
         return _admin_of(request).sees_details(self.section)
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        """
+        Отбор — только по полям, которые роль видит: кому суммы не видны,
+        тот по ним и не отбирает (как OnBoard в crm/admin.py).
+        """
+        if lookup.split("__", 1)[0] in self.money_fields and not self.sees_details(request):
+            return False
+
+        return super().lookup_allowed(lookup, value, request)
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Order]:
         """Имя покупателя — подзапросом в том же запросе, а не запросом на строку."""

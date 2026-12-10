@@ -2,15 +2,17 @@
 Разовая чистка контактов в старых текстах (Н21, решение директора 15.11).
 
 С Н21 телефон, почта, ссылка и ник в свободном тексте прячутся при записи
-(chat_actions.mask_contacts). Эта чистка доводит до того же вида то, что
+(contact_mask.mask_contacts). Эта чистка доводит до того же вида то, что
 записано раньше:
 
 - объявления: название, описание, условия доставки и оплаты, единица
   измерения и их переводы (title_i18n, description_i18n);
 - значения полей раздела со свободным вводом (строка, текст, число);
-- компании: название и описание;
+- детали товара (spec_*) со свободным вводом — только явные контакты;
+- компании: название, описание и своя категория;
 - ответы компаний на отзывы;
-- контакт «Сайт», который не адрес сайта (там прятали телефон), —
+- контакт «Сайт», который не адрес сайта (там прятали телефон или
+  ссылку на мессенджер), —
   становится скрытым (is_public = false): владелец увидит его в «Моих
   контактах» и поправит, данные не теряются.
 
@@ -30,9 +32,11 @@ from typing import Any
 
 from django.db import connection, transaction
 
+from savdex.contact_mask import mask_contacts, mask_spec
 from savdex.guards import allowed_writes
-from savdex.web.chat_actions import mask_contacts
-from savdex.web.company_contact_actions import website_ok
+from savdex.web import specs
+from savdex.web.companies import website_ok
+from savdex.web.company_profile_actions import FREE_TEXT
 from savdex.web.company_profile_actions import _search_text as company_search_text
 from savdex.web.listing_actions import _search_text as listing_search_text
 
@@ -125,18 +129,20 @@ def _masked_json_raw(value: Any) -> Any:  # noqa: ANN401
 def _attributes(apply: bool) -> int:
     changed = 0
     sql = (
-        "select a.id, a.value from listing_attributes a "
+        "select a.id, a.key, a.value from listing_attributes a "
         "join listings l on l.id = a.listing_id "
-        "join category_fields f on f.category_id = l.category_id and f.key = a.key "
-        "where (f.type not in ('select', 'boolean', 'image') "
+        "left join category_fields f on f.category_id = l.category_id and f.key = a.key "
+        "where (a.key = any(%s) or f.type not in ('select', 'boolean', 'image') "
         "or (f.type = 'select' and coalesce(f.options::text, 'null') in ('null', '[]'))) "
         "and a.id > %s order by a.id limit %s"
     )
 
-    for rows in _batches(sql):
+    for rows in _batches(sql, [list(specs.FREE_KEYS)]):
         with transaction.atomic():
             for row in rows:
-                masked = mask_contacts(row["value"])[:_ATTRIBUTE_LENGTH]
+                # У деталей товара правило уже: размеры и ГОСТы — не контакты
+                mask = mask_spec if row["key"] in specs.FREE_KEYS else mask_contacts
+                masked = mask(row["value"])[:_ATTRIBUTE_LENGTH]
 
                 if masked == row["value"]:
                     continue
@@ -152,7 +158,8 @@ def _attributes(apply: bool) -> int:
 def _companies(apply: bool) -> int:
     changed = 0
     sql = (
-        "select id, name, legal_name, description from companies where id > %s order by id limit %s"
+        "select id, name, legal_name, description, custom_category from companies "
+        "where id > %s order by id limit %s"
     )
 
     for rows in _batches(sql):
@@ -160,7 +167,7 @@ def _companies(apply: bool) -> int:
             for row in rows:
                 changes = {
                     column: mask_contacts(row[column])
-                    for column in ("name", "description")
+                    for column in FREE_TEXT
                     if isinstance(row[column], str) and mask_contacts(row[column]) != row[column]
                 }
 

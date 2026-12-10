@@ -281,6 +281,56 @@ def test_регистрация_с_капчей(сайт: str, пропуск_ф
 
 
 @нужна_база
+@pytest.mark.parametrize(("пропуск_формы", "ошибка"), [("", "captcha"), ("pass-1", "занят")])
+@pytest.mark.parametrize("поле", ["email", "phone"])
+def test_занято_говорят_только_после_капчи(
+    сайт: str, поле: str, пропуск_формы: str, ошибка: str
+) -> None:
+    """Без капчи ответ для занятого адреса и номера — тот же, что для свободного."""
+    [(country_id,)] = sql("select id from countries where code = 'uz'")
+    почта, телефон = "taken@reg.savdex.uz", "+998901234567"
+    sql("delete from users where email = %s", [почта])
+    sql(
+        "insert into users (name, email, password, status, phone, phone_verified_at, created_at, "
+        "updated_at) values ('Был', %s, 'x', 'active', %s, now(), now(), now())",
+        [почта, телефон],
+    )
+
+    try:
+        итог = отправить(
+            сайт,
+            f"/register/{поле}",
+            lambda: None,
+            body={
+                "country_id": country_id,
+                поле: почта if поле == "email" else телефон,
+                "captcha": пропуск_формы,
+            },
+            данные={
+                "captcha_pass": {"register": {"token": "pass-1", "expires": int(time.time()) + 600}}
+            },
+            env={
+                **ОКРУЖЕНИЕ_DJANGO,
+                **КАПЧА,
+                "TELNYX_API_KEY": "key-1",
+                "TELNYX_VERIFY_PROFILE_ID": "profile-1",
+                # До SMS дойти не должно: адрес — никуда
+                "TELNYX_API_URL": "http://127.0.0.1:9",
+            },
+            headers=inertia(Referer=сайт + "/register"),
+        )
+    finally:
+        sql("delete from users where email = %s", [почта])
+
+    ошибки = json.loads(итог["сессия"]["payload"])["errors"]["default"]["messages"]
+
+    if ошибка == "captcha":
+        assert list(ошибки) == ["captcha"]
+    else:
+        assert list(ошибки) == [поле] and "уже" in ошибки[поле][0]
+
+
+@нужна_база
 def test_вход_без_капчи(сайт: str) -> None:
     """Капча включена, но вход её не спрашивает, пока учётку не перебирают."""
     итог = вход(сайт, "/login", сброс(), body=ВЕРНО, env=КАПЧА)

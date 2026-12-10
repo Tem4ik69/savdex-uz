@@ -215,5 +215,9 @@ def test_правило_целиком():
     # Обычные роли — как раньше
     assert hierarchy.refusal(админ, кого("sales"), {"admin_role": "moderator"}) is None
     assert hierarchy.refusal(супер, кого("sales"), {"status": "blocked"}) is None
+    # Учётка — и телефон: по нему входят и восстанавливают пароль
+    assert hierarchy.refusal(супер, кого("superadmin"), {"phone": "+998901112233"})
+    assert hierarchy.refusal(супер, кого("megaadmin"), {"phone": "+998901112233"})
+    assert hierarchy.refusal(супер, кого("superadmin"), {"name": "Имя", "phone": ""}) is None
     # Себе суперадмин имя и пароль менять может
     assert hierarchy.refusal(супер, кого("superadmin", pk=1), {"password": True}) is None

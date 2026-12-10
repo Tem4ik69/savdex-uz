@@ -19,6 +19,11 @@
   забрать», покупателю — уведомление), собрать и отправить
   невостребованные обратно.
 
+Действия пункта здесь — только у того, кто видит все места (суперадмин).
+Сотруднику пункта раздел открыт на просмотр: работает он на экране пункта
+(/market/point, savdex/market/staff_api.py), где вход — с кодом из Telegram
+и короткой сессией.
+
 Склады заводит администратор (раздел заказов, как и пункты выдачи) и там
 же отмечает, кто где работает. Сотрудник видит и отмечает только своё
 место; администратор (market_orders.moderate) — все. Каждое действие —
@@ -44,7 +49,7 @@ from savdex import audit
 from savdex.accounts.models import User
 from savdex.adminsite import SavdexModelAdmin, _admin_of, register
 from savdex.crm.admin import _badge, when
-from savdex.market import orders, warehouse
+from savdex.market import domain, orders, warehouse
 from savdex.market.admin import SLUG, _company_name, _money
 from savdex.market.common import one, rows
 from savdex.market.models import (
@@ -65,6 +70,14 @@ _TEMPLATE = "admin/market/warehouse_change_form.html"
 #: Право на действия склада и пункта
 STOCK_ABILITY = "market_stock.moderate"
 PICKUP_ABILITY = "market_pickup.moderate"
+#: Администратор, который видит все склады и пункты
+EVERYTHING_ABILITY = "market_orders.moderate"
+
+#: Сотруднику пункта в админке: действия — на экране пункта (адрес — рядом)
+SCREEN_HINT = (
+    "Здесь — только просмотр. Принять отгрузку, выдать заказ, оформить отказ и вернуть "
+    "невостребованные на склад — на экране пункта выдачи:"
+)
 
 _SUPPLY_TONES = {
     "draft": "gray",
@@ -86,7 +99,12 @@ def places(request: HttpRequest) -> warehouse.Places:
     """Где сотрудник работает; администратор заказов — везде."""
     admin_ = _admin_of(request)
 
-    return warehouse.places_of(admin_.id, everything=admin_.can("market_orders.moderate"))
+    return warehouse.places_of(admin_.id, everything=admin_.can(EVERYTHING_ABILITY))
+
+
+def point_screen_url() -> str:
+    """Экран пункта выдачи: на адресе маркетплейса, а без него — /market/point."""
+    return domain.market_url("/point") or f"{domain.PREFIX}/point"
 
 
 def _staff_name(user_id: int | None) -> str:
@@ -138,6 +156,28 @@ class _Actions(SavdexModelAdmin):
 
     change_form_template = _TEMPLATE
     act_ability: ClassVar[str] = STOCK_ABILITY
+    #: Сотрудник места действует только на своём экране, а здесь смотрит;
+    #: действия — у того, кто видит все места (EVERYTHING_ABILITY)
+    screen_only: ClassVar[bool] = False
+
+    def may_act(self, request: HttpRequest) -> bool:
+        admin_ = _admin_of(request)
+
+        return admin_.can(self.act_ability) and (
+            not self.screen_only or admin_.can(EVERYTHING_ABILITY)
+        )
+
+    def screen_context(self, request: HttpRequest) -> dict[str, str]:
+        """Подсказка «работайте на экране» — тому, кому действия здесь закрыты."""
+        if not self.screen_only or self.may_act(request):
+            return {}
+
+        return {"screen_hint": SCREEN_HINT, "screen_url": point_screen_url()}
+
+    def changelist_view(self, request: HttpRequest, extra_context: Any = None) -> HttpResponse:  # noqa: ANN401
+        return super().changelist_view(
+            request, {**self.screen_context(request), **(extra_context or {})}
+        )
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
@@ -164,7 +204,9 @@ class _Actions(SavdexModelAdmin):
         form_url: str = "",
         obj: Any = None,  # noqa: ANN401
     ) -> HttpResponse:
-        if obj is not None and _admin_of(request).can(self.act_ability):
+        context.update(self.screen_context(request))
+
+        if obj is not None and self.may_act(request):
             context["stock_forms"] = self.action_forms(request, obj)
             opts = self.model._meta
             context["act_url"] = reverse(
@@ -196,6 +238,13 @@ class _Actions(SavdexModelAdmin):
 
         opts = self.model._meta
         page = reverse(f"savdex_admin:{opts.app_label}_{opts.model_name}_change", args=[obj.pk])
+
+        # Своё место, но действия — только на экране пункта
+        if not self.may_act(request):
+            self.message_user(request, f"{SCREEN_HINT} {point_screen_url()}", messages.WARNING)
+
+            return HttpResponseRedirect(page)
+
         code = request.POST.get("do", "")
 
         if code not in {form["code"] for form in self.action_forms(request, obj)}:
@@ -726,7 +775,7 @@ class _ShipmentBase(_Actions):
         raise NotImplementedError
 
     def has_add_permission(self, request: HttpRequest) -> bool:
-        return _admin_of(request).can(self.act_ability)
+        return self.may_act(request)
 
     def get_form(
         self,
@@ -933,13 +982,18 @@ class ShipmentAdmin(_ShipmentBase):
 
 @register(PointShipment, section="market_pickup")
 class PointShipmentAdmin(_ShipmentBase):
-    """Пункт: принимает отгрузки со склада, отправляет невостребованные обратно."""
+    """
+    Пункт: принимает отгрузки со склада, отправляет невостребованные обратно.
+    Сотруднику пункта — только смотреть (screen_only).
+    """
 
     laravel_model = "Savdex\\Market\\Shipment"
     title_list = "Отгрузки пункта выдачи"
     title_add = "Невостребованные — на склад"
     title_change = "Отгрузка"
     act_ability = PICKUP_ABILITY
+    screen_only = True
+    change_list_template = "admin/market/point_change_list.html"
     sends = "to_warehouse"
     section_name = "market_pickup"
 
@@ -1580,13 +1634,15 @@ class PointOrderAdmin(_Actions):
     """
     Заказы своего пункта, которые до него доехали или едут: выдать по коду.
     Сумм нет — кроме «к оплате» у заказов при получении: её пункт берёт с
-    покупателя.
+    покупателя. Сотруднику пункта — только смотреть (screen_only).
     """
 
     laravel_model = "Savdex\\Market\\Order"
     title_list = "Заказы в пункте выдачи"
     title_change = "Заказ в пункте"
     act_ability = PICKUP_ABILITY
+    screen_only = True
+    change_list_template = "admin/market/point_change_list.html"
 
     #: Имени и телефона покупателя пункт не видит (ТЗ «Склад маркетплейса»):
     #: заказ — по номеру с наклейки и коду покупателя
@@ -1598,6 +1654,31 @@ class PointOrderAdmin(_Actions):
 
     fields = ("number", "state", "point", "to_pay", "contents", "ready", "issued")
     readonly_fields = fields
+    #: Что пункт видит в списке и карточке — по этому и отбирает. «К оплате»
+    #: видна не у всех заказов, поэтому суммы здесь нет
+    visible_fields = (
+        "number",
+        "status",
+        "pickup_point",
+        "pickup_point_id",
+        "payment_method",
+        "ready_at",
+        "issued_at",
+        "issued_by",
+    )
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        """
+        Отбор — только по тому, что пункт видит. Администратору остальное
+        видно в «Заказах».
+        """
+        if lookup.split("__", 1)[0] not in self.visible_fields:
+            admin_ = _admin_of(request)
+
+            if not (admin_.can("market_orders.view") and admin_.sees_details("market_orders")):
+                return False
+
+        return super().lookup_allowed(lookup, value, request)
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[PointOrder]:
         found: QuerySet[PointOrder] = (
