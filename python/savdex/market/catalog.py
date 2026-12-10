@@ -24,7 +24,7 @@ from typing import Any
 
 from savdex import laravel_cache
 from savdex.market.common import localized, one, rows, som, t, tiyin, write
-from savdex.web.shared import public_url
+from savdex.web.shared import market_preview, public_url
 
 log = logging.getLogger(__name__)
 
@@ -773,7 +773,13 @@ def seen(product_id: int, visitor: str | None) -> None:
     раза в сутки: иначе обновлением страницы товар накручивался бы в
     «Популярные». Пометка «уже посчитан» — в файловом кэше, как у
     статистики объявлений (web/catalog.without_recent).
+
+    В бете на боевом (market_preview) маркетплейс — только просмотр: в базу
+    ничего не пишется, «Популярные» начнут считаться с запуском.
     """
+    if market_preview():
+        return
+
     if visitor is not None:
         day = datetime.now(UTC).strftime("%Y-%m-%d")
 
