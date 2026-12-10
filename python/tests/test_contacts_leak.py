@@ -68,6 +68,13 @@ def test_разовая_чистка_старых_текстов():
         title_i18n={"en": "Cement call 90 123 45 67"},
     )
     отзыв(company_id=грязная, reply="Спасибо! Наш номер 90 123 45 67")
+    sql("update companies set custom_category = 'Смеси 90 123 45 67' where id = %s", [грязная])
+    for ключ, значение in (("spec_brand", "90 123 45 67"), ("spec_weight", "50 kg")):
+        sql(
+            "insert into listing_attributes (listing_id, key, value, created_at, updated_at) "
+            "values (%s, %s, %s, now(), now())",
+            [грязное, ключ, значение],
+        )
     for вид, значение in (("website", "baza.uz"), ("website", "+998 90 123 45 67")):
         sql(
             "insert into company_contacts (company_id, type, value, is_public, sort_order, "
@@ -79,7 +86,8 @@ def test_разовая_чистка_старых_текстов():
     # Без --apply — только числа, база не меняется
     счёт = _чистка()
     assert "Изменится: объявлений (текст и переводы) — 1" in счёт
-    assert "Изменится: компаний (название, описание) — 1" in счёт
+    assert "Изменится: компаний (название, описание, своя категория) — 1" in счёт
+    assert "Изменится: значений полей раздела и деталей товара — 1" in счёт
     assert "Изменится: ответов на отзывы — 1" in счёт
     assert "Изменится: контактов «Сайт» не с адресом сайта — скрыть — 1" in счёт
     assert sql("select count(*) from listings where title like '%%[•••]%%'") == [(0,)]
@@ -96,6 +104,13 @@ def test_разовая_чистка_старых_текстов():
     assert "90 123" not in i18n and "90 123" not in search
     assert sql("select name, description from companies where id = %s", [грязная]) == [
         ("ООО «Стройбаза» [•••]", "Пишите [•••]")
+    ]
+    assert sql("select custom_category from companies where id = %s", [грязная]) == [
+        ("Смеси [•••]",)
+    ]
+    assert sql("select value from listing_attributes where key like 'spec_%%' order by key") == [
+        ("[•••]",),
+        ("50 kg",),
     ]
     assert sql("select reply from reviews") == [("Спасибо! Наш номер [•••]",)]
     assert sql("select value, is_public from company_contacts order by id") == [

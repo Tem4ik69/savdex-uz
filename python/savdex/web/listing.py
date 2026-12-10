@@ -27,7 +27,7 @@ from savdex.guards import allowed_writes
 from savdex.web import analytics, content, inertia, platform, specs, visibility
 from savdex.web.catalog import bump_daily, visitor_key, without_recent
 from savdex.web.companies import website_url
-from savdex.web.company import PUBLIC_TYPES, href, masked, remember_viewer
+from savdex.web.company import href, masked, open_to_all, remember_viewer
 from savdex.web.directory import _named, logo_url
 from savdex.web.home import _LISTING_COMPANY, Cards, _utc, visible_in
 from savdex.web.it_tasks import number_format
@@ -426,7 +426,7 @@ def _show(ctx: Context, slug: str) -> HttpResponse:
             "order by is_primary desc, sort_order, id",
             [company["id"]],
         ):
-            open_ = unlocked or c["type"] in PUBLIC_TYPES
+            open_ = unlocked or open_to_all(c["type"], c["value"])
             contacts.append(
                 {
                     "type": c["type"],

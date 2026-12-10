@@ -32,7 +32,7 @@ from savdex.web import tin as tin_rules
 from savdex.web.actions import form
 from savdex.web.cabinet import SERVICE_TYPES, _rows, company_of
 from savdex.web.city_choice import city_in_country, resolve_other
-from savdex.web.companies import has_domain
+from savdex.web.companies import has_domain, website_ok
 from savdex.web.forms import action, back, flash, input_of, invalid, redirect
 from savdex.web.listing_actions import _notify_company, _stamp
 from savdex.web.resume_actions import _exists
@@ -68,11 +68,11 @@ LOCKED_FIELDS = ("name", "legal_name", "tin", "address")
 
 #: Свободный текст компании, который видят все: телефон, почта, ник в нём —
 #: мимо платного раскрытия, поэтому «[•••]», как в объявлении (Н21)
-FREE_TEXT = ("name", "description")
+FREE_TEXT = ("name", "description", "custom_category")
 
 
 def mask_free_text(fields: dict[str, Any]) -> None:
-    """Контакты в названии и описании компании — «[•••]» (на месте)."""
+    """Контакты в названии, описании и своей категории компании — «[•••]» (на месте)."""
     mask_fields(fields, FREE_TEXT)
 
 
@@ -446,7 +446,14 @@ def update(request: HttpRequest) -> HttpResponse:
         "city_id": ["nullable", _exists("cities"), city_in_country(data, company)],
         "address": ["nullable", "string", "max:255"],
         "description": ["nullable", "string", "max:5000"],
-        "website": ["nullable", "string", "max:190", "url", Check("url", has_domain)],
+        "website": [
+            "nullable",
+            "string",
+            "max:190",
+            "url",
+            Check("url", has_domain),
+            Check("website", website_ok),
+        ],
         "founded_year": ["nullable", "integer", f"between:1850,{year}"],
         "employees_range": ["nullable", "string", "max:20"],
         "type": ["nullable", "string", "max:30"],
@@ -469,6 +476,7 @@ def update(request: HttpRequest) -> HttpResponse:
             "founded_year.between": ctx.t("messages.company.founded_between", year=year),
             "tin.unique": ctx.t("messages.company.tin_unique"),
             "city_id.city_country": ctx.t("messages.company.city_country"),
+            "website.website": ctx.t("messages.contact.website_format"),
             "phone.required": ctx.t("messages.register.phone_required"),
             "phone.regex": ctx.t("messages.phone_format"),
             "email.email": ctx.t("messages.register.email_format"),

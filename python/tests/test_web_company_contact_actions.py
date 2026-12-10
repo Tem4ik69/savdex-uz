@@ -137,6 +137,9 @@ def ошибки(итог: dict[str, Any]) -> set[str]:
         ({"type": "website", "value": "звоните 901234567"}, {"value"}),
         ({"type": "website", "value": "cement.uz/998901234567"}, {"value"}),
         ({"type": "website", "value": "@cement_trade"}, {"value"}),
+        # Ссылка на мессенджер — тоже способ связи, а не сайт
+        ({"type": "website", "value": "https://t.me/cement_trade"}, {"value"}),
+        ({"type": "website", "value": "api.whatsapp.com/send"}, {"value"}),
         ({"type": "fax", "value": "123"}, {"type"}),
         # Одно значение в компании — один раз (чужой такой же телефон не мешает)
         ({"type": "phone", "value": "+998 90 111-22-33"}, {"value"}),
