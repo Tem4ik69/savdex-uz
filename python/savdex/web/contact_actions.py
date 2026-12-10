@@ -24,7 +24,7 @@ from savdex.web.forms import action, back, flash, input_of, invalid
 from savdex.web.shared import Context
 from savdex.web.validation import validate
 from savdex.web.views import not_found
-from savdex.web.visibility import ACTIVE
+from savdex.web.visibility import ACTIVE, unlock_open
 
 
 def _now() -> str:
@@ -227,7 +227,8 @@ def export(request: HttpRequest) -> HttpResponse:
     ]
 
     for r in rows:
-        own = contacts.get(r["target_company_id"], [])
+        # Закрытый принятой жалобой — строкой для истории, без контактов
+        own = contacts.get(r["target_company_id"], []) if unlock_open(r) else []
         lines.append(
             _fputcsv(
                 [

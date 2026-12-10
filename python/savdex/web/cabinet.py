@@ -31,7 +31,7 @@ from savdex.web.phpquery import laravel_input, php_int, text
 from savdex.web.request import _expects_json, context
 from savdex.web.seo import Seo
 from savdex.web.shared import Context, ago, local_time
-from savdex.web.visibility import company_visible
+from savdex.web.visibility import company_visible, unlock_open
 
 #: CabinetMetrics: окно показателей
 DAYS = 30
@@ -982,7 +982,8 @@ def contacts_props(ctx: Context) -> dict[str, Any]:
 
     for u in unlocks:
         target = targets.get(u["target_company_id"])
-        own = reachable.get(target["id"], []) if target else []
+        # Закрытый принятой жалобой — в списке для истории, но без контактов
+        own = reachable.get(target["id"], []) if target and unlock_open(u) else []
         city = target["city_id"] if target else None
 
         result.append(

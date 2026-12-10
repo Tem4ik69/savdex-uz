@@ -77,7 +77,7 @@ def сброс(
     кредиты: int = 0,
     кошелёк: bool = True,
     обновится: bool = True,
-    открыт: bool = False,
+    открыт: bool | str = False,
     блок: str | None = None,
 ) -> Callable[[], None]:
     def run() -> None:
@@ -111,10 +111,23 @@ def сброс(
             )
 
         if открыт:
+            # «закрыт» — жалобу приняли, списанное вернули, контакт закрыт
+            закрыт = открыт == "закрыт"
             sql(
                 "insert into contact_unlocks (company_id, target_company_id, credits_spent, "
-                "status, created_at, updated_at) values (%s, %s, 1, 'new', now(), now())",
-                [_id("buyer"), _id("target")],
+                "status, note, complaint_status, complaint_reason, complained_at, refunded, "
+                "moderator_note, created_at, updated_at) values (%s, %s, 1, %s, 'Своя заметка', "
+                "%s, %s, %s, %s, %s, now() - interval '9 days', now())",
+                [
+                    _id("buyer"),
+                    _id("target"),
+                    "deal" if закрыт else "new",
+                    "accepted" if закрыт else None,
+                    "Не отвечают" if закрыт else None,
+                    "2026-12-01 10:00:00" if закрыт else None,
+                    закрыт,
+                    "Проверили, вернули" if закрыт else None,
+                ],
             )
 
     return run
@@ -213,6 +226,18 @@ def открыто(итог: dict[str, Any], *, spent: int, listing: int | None 
             [(0, 0, False)],
             {"success": "Контакты этой компании у вас уже открыты."},
         ),
+        # Закрыт принятой жалобой — открывается заново, как новое раскрытие
+        ({"открыт": "закрыт"}, [(0, 1, True)], {"success": УСПЕХ}),
+        (
+            {"открыт": "закрыт", "израсходовано": 3, "кредиты": 2},
+            [(1, 3, True)],
+            {"success": УСПЕХ},
+        ),
+        (
+            {"открыт": "закрыт", "израсходовано": 3},
+            [(0, 3, False)],
+            {"error": f"{ИСЧЕРПАН} Лимит обновится 15.10.2026. {КУПИТЕ}"},
+        ),
         # Кошелька нет (бесплатный тариф без подписки) — заводится сам,
         # а не «Кошелёк не найден»
         ({"кошелёк": False}, [(0, 1, True)], {"success": УСПЕХ}),
@@ -248,8 +273,22 @@ def test_раскрытие(сайт, подготовка, кошелёк, ит
     assert [row[1:] for row in база["listings"]] == [(0, False), (0, False)]
     assert база["stats"] == [] and база["journal"] == []
 
-    if "success" in итог_ and not подготовка.get("открыт"):
+    if "success" in итог_ and подготовка.get("открыт") is not True:
         открыто(итог, spent=1 if подготовка.get("кредиты") else 0)
+
+        if подготовка.get("открыт") == "закрыт":
+            # Та же строка, жалоба и решение по ней сброшены, заметка — своя, остаётся
+            assert sql(
+                "select note, complaint_status, complaint_reason, complained_at, refunded, "
+                "moderator_note, moderated_by, created_at > now() - interval '1 hour' "
+                "from contact_unlocks"
+            ) == [("Своя заметка", None, None, None, False, None, None, True)]
+    elif подготовка.get("открыт") == "закрыт":
+        # Платить нечем — контакт остался закрытым, жалоба с решением — как были
+        assert sql("select status, complaint_status, refunded from contact_unlocks") == [
+            ("deal", "accepted", True)
+        ]
+        assert база["events"] == база["notifications"] == []
     else:
         assert база["events"] == база["notifications"] == []
         assert база["unlocks"] == (

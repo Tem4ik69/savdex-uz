@@ -35,7 +35,7 @@ from savdex.web.listing_actions import _notify_company, _stamp
 from savdex.web.phpquery import php_int
 from savdex.web.shared import Context, email_ok
 from savdex.web.tenders import _admin
-from savdex.web.visibility import company_visible
+from savdex.web.visibility import company_visible, unlock_open
 
 BLOCKED = "blocked"
 
@@ -74,15 +74,28 @@ def _existing(company_id: int, target_id: int) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
+def _open(company_id: int, target_id: int) -> bool:
+    """Раскрытие есть и действует: закрытое принятой жалобой — не в счёт."""
+    found = _existing(company_id, target_id)
+
+    return found is not None and unlock_open(found)
+
+
 def _charge(
     ctx: Context,
     company: dict[str, Any],
     target: dict[str, Any],
     listing: dict[str, Any] | None,
+    reopen: int | None = None,
 ) -> tuple[str, str | None] | None:
     """
     ContactUnlockService::charge — внутри транзакции. Вернёт (сообщение,
     ключ) при успехе и None, если лимит исчерпан и кредитов нет.
+
+    reopen — id раскрытия, закрытого принятой жалобой: та же строка
+    (company_id + target_company_id уникальны) открывается заново, как
+    новое раскрытие. Второй запрос разом её уже не застанет закрытой —
+    IntegrityError откатывает списание, как гонка вставки.
     """
     assert ctx.user is not None
     plan = company_plan(company["id"])
@@ -118,20 +131,41 @@ def _charge(
         now = _stamp(eloquent.now())
 
         with allowed_writes("contact_unlocks"), connection.cursor() as cursor:
-            cursor.execute(
-                "insert into contact_unlocks (company_id, target_company_id, user_id, "
-                "listing_id, credits_spent, status, updated_at, created_at) "
-                "values (%s, %s, %s, %s, %s, 'new', %s, %s)",
-                [
-                    company["id"],
-                    target["id"],
-                    ctx.user["id"],
-                    None if listing is None else listing["id"],
-                    spent,
-                    now,
-                    now,
-                ],
-            )
+            if reopen is not None:
+                cursor.execute(
+                    "update contact_unlocks set user_id = %s, listing_id = %s, "
+                    "credits_spent = %s, status = 'new', complaint_status = null, "
+                    "complaint_reason = null, complained_at = null, refunded = false, "
+                    "moderator_note = null, moderated_by = null, moderated_at = null, "
+                    "created_at = %s, updated_at = %s "
+                    "where id = %s and complaint_status = 'accepted'",
+                    [
+                        ctx.user["id"],
+                        None if listing is None else listing["id"],
+                        spent,
+                        now,
+                        now,
+                        reopen,
+                    ],
+                )
+
+                if cursor.rowcount == 0:
+                    raise IntegrityError("раскрытие уже открыто заново")
+            else:
+                cursor.execute(
+                    "insert into contact_unlocks (company_id, target_company_id, user_id, "
+                    "listing_id, credits_spent, status, updated_at, created_at) "
+                    "values (%s, %s, %s, %s, %s, 'new', %s, %s)",
+                    [
+                        company["id"],
+                        target["id"],
+                        ctx.user["id"],
+                        None if listing is None else listing["id"],
+                        spent,
+                        now,
+                        now,
+                    ],
+                )
 
     from savdex import product_events
 
@@ -233,19 +267,28 @@ def _unlock(
     if company["status"] == BLOCKED:
         return False, ctx.t("messages.unlock.company_blocked")
 
-    # Уже открыт — повторно не списываем
-    if _existing(company["id"], target["id"]) is not None:
+    # Уже открыт — повторно не списываем. Закрытый принятой жалобой —
+    # открывается заново, как новое раскрытие
+    existing = _existing(company["id"], target["id"])
+
+    if existing is not None and unlock_open(existing):
         return True, ctx.t("messages.unlock.already_open")
 
     # Кошелёк — всегда: у бесплатного тарифа его могло не быть
     wallet = wallet_store.ensure(company["id"])
 
     try:
-        charged = _charge(ctx, {**company, "wallet_id": wallet["id"]}, target, listing)
+        charged = _charge(
+            ctx,
+            {**company, "wallet_id": wallet["id"]},
+            target,
+            listing,
+            reopen=None if existing is None else existing["id"],
+        )
     except IntegrityError:
         # Гонка: второе раскрытие той же компании упёрлось в unique —
         # транзакция откатилась целиком, отдаём уже открытый контакт
-        if _existing(company["id"], target["id"]) is not None:
+        if _open(company["id"], target["id"]):
             return True, ctx.t("messages.unlock.already_open")
 
         raise

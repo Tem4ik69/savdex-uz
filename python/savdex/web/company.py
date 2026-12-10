@@ -584,7 +584,7 @@ def _show(ctx: Context, slug: str) -> HttpResponse:
         or bool(
             _rows(
                 "select 1 from contact_unlocks where target_company_id = %s "
-                "and company_id = %s limit 1",
+                f"and company_id = %s and {visibility.unlock_open_sql()} limit 1",
                 [c["id"], viewer],
             )
         )

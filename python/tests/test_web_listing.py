@@ -270,6 +270,30 @@ def test_просмотр(сайт):
     assert статистика() == ([("cement", 1)], [(pk, 0, 1)], [(stroy, своя, pk)])
 
 
+def test_контакты_закрыты_принятой_жалобой(сайт):
+    """Жалобу на контакт приняли — в объявлении контакты снова закрыты."""
+    uid = пользователь("closed@savdex.uz")
+    своя = компания()
+    sql("update users set company_id = %s where id = %s", [своя, uid])
+    [(stroy,)] = sql("select company_id from listings where slug = 'cement'")
+    sql(
+        "insert into contact_unlocks (company_id, target_company_id, credits_spent, status, "
+        "complaint_status, refunded, created_at, updated_at) "
+        "values (%s, %s, 1, 'new', 'accepted', true, now(), now())",
+        [своя, stroy],
+    )
+
+    def открыт() -> bool:
+        return bool(
+            страница(показать(сайт, "/listing/cement", вход(uid))["body"])["props"]["unlocked"]
+        )
+
+    assert открыт() is False
+
+    sql("update contact_unlocks set complaint_status = 'pending' where company_id = %s", [своя])
+    assert открыт() is True
+
+
 def test_черновик_владельцу(сайт):
     uid = пользователь("owner@savdex.uz")
     sql(

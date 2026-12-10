@@ -293,6 +293,33 @@ def test_раскрытые_контакты(сайт):
         assert props["review_blocked"] is None
 
 
+def test_контакты_закрыты_принятой_жалобой(сайт):
+    """Жалобу приняли, списанное вернули — контакт закрыт (решение Тимура 10.12)."""
+    цель = компания("stroybaza")
+    своя = новая_компания()
+    sql(
+        "insert into contact_unlocks (company_id, target_company_id, credits_spent, status, "
+        "complaint_status, refunded, created_at, updated_at) "
+        "values (%s, %s, 1, 'new', 'accepted', true, now(), now())",
+        [своя, цель],
+    )
+    куки = вошедший(сайт, "closed@savdex.uz", своя)
+
+    props = визитка(сайт, "/company/stroybaza", куки)
+
+    assert props["unlocked"] is False and props["locked_count"] == 5
+    assert props["contacts"][0]["value"] != "+998 90 123-45-67"
+
+    # Жалоба на рассмотрении или отклонена — контакт открыт, как был
+    for статус in ("pending", "declined"):
+        sql(
+            "update contact_unlocks set complaint_status = %s where company_id = %s",
+            [статус, своя],
+        )
+
+        assert визитка(сайт, "/company/stroybaza", куки)["unlocked"] is True, статус
+
+
 def test_своя_компания(сайт):
     цель = компания("stroybaza")
     куки = вошедший(сайт, "owner@savdex.uz", цель)
