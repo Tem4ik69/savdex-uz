@@ -1378,16 +1378,21 @@ def _lock_staff(actor_user_id: int) -> None:
     rows("select pg_advisory_xact_lock(hashtextextended(%s, %s))", [_STAFF_LOCK, actor_user_id])
 
 
-def _staff_wrong_count(actor_user_id: int) -> int:
+def _staff_wrong_count(actor_user_id: int, action: str = "pickup_code_failed") -> int:
     """Неудачных вводов кода у сотрудника за последний час — по журналу действий."""
     since = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
     found = one(
         "select count(*) as n from admin_actions where user_id = %s "
-        "and action = 'pickup_code_failed' and created_at >= %s",
-        [actor_user_id, since],
+        "and action = %s and created_at >= %s",
+        [actor_user_id, action, since],
     )
 
     return int(found["n"]) if found else 0
+
+
+def point_code_wrong_count(actor_user_id: int) -> int:
+    """Неудачных вводов кода входа на экран пункта за последний час."""
+    return _staff_wrong_count(actor_user_id, "point_code_failed")
 
 
 def point_code_attempt(

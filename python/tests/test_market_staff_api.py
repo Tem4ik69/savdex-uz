@@ -727,6 +727,21 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
         == [(сотрудник, "market_pickup", None, None, None)] * staff_api.POINT_CODE_TRIES
     )
 
+    # Предел неудач за час исчерпан — новый код не шлём: его всё равно не примут
+    предел = staff_api.POINT_CODE_TRIES * staff_api.POINT_CODE_PER_HOUR
+    sql(
+        "insert into admin_actions (user_id, user_name, action, section, note, created_at) "
+        "select %s, 'x', 'point_code_failed', 'market_pickup', 'предел', "
+        "now() at time zone 'utc' from generate_series(1, %s)",
+        [сотрудник, предел - staff_api.POINT_CODE_TRIES],
+    )
+    сообщений = len(журнал_бота.read_text(encoding="utf-8").splitlines())
+    ответ, _ = запрос("point/code/send", {})
+    assert ответ["status"] == 429
+    assert _json(ответ)["message"] == "Слишком много кодов за час — попробуйте позже."
+    assert len(журнал_бота.read_text(encoding="utf-8").splitlines()) == сообщений
+    sql("delete from admin_actions where note = 'предел'")
+
     # Новый код (отправлен позже неудач) — снова со своими попытками
     sql(
         "update admin_actions set created_at = created_at - interval '10 minutes' "

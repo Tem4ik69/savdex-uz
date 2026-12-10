@@ -1717,7 +1717,12 @@ def point_code_send(request: HttpRequest, staff: _Staff, data: Mapping[str, Any]
 
     hour_key = f"market-point-code:{staff.admin.id}"
 
-    if throttle.too_many(hour_key, POINT_CODE_PER_HOUR):
+    # Попытки за час кончились — новый код всё равно не примут: так и говорим
+    wrong = warehouse.point_code_wrong_count(staff.admin.id)
+
+    if wrong >= POINT_CODE_TRIES * POINT_CODE_PER_HOUR or throttle.too_many(
+        hour_key, POINT_CODE_PER_HOUR
+    ):
         return staff.say("code_too_many", 429)
 
     value = f"{secrets.randbelow(1_000_000):06d}"
