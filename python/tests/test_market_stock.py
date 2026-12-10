@@ -931,6 +931,12 @@ def test_склад_и_пункт_в_своих_разделах(сайт, ме�
     assert [о["status"] for о in ответы] == [200, 200]
 
 
+def _пункт_заказа(pk: int) -> int:
+    [(номер,)] = sql("select pickup_point_id from market_orders where id = %s", [pk])
+
+    return int(номер)
+
+
 @нужна_база
 def test_отбор_только_по_видимым_полям(сайт, место):
     """Чего роль не видит в списке и карточке, по тому в адресе списка не отбирают."""
@@ -944,7 +950,20 @@ def test_отбор_только_по_видимым_полям(сайт, мес
     for uid, раздел, отборы in (
         (сотрудник("support"), заказы, суммы),
         (место["кладовщик"], заказы, суммы),
-        (место["выдающий"], пункт, (*суммы, "buyer_user_id__gte=1")),
+        (
+            место["выдающий"],
+            пункт,
+            (
+                *суммы,
+                "buyer_user_id__gte=1",
+                "paid_at__isnull=True",
+                "cancel_reason__isnull=True",
+                "cash_reconciled_ref__isnull=True",
+                "cash_reconciled_by__isnull=True",
+                "pickup_code_attempts=0",
+                "created_at__gte=2020-01-01",
+            ),
+        ),
     ):
         открыто, по_номеру, *закрыто = django(
             uid,
@@ -956,6 +975,22 @@ def test_отбор_только_по_видимым_полям(сайт, мес
 
         for отбор, ответ in zip(отборы, закрыто, strict=True):
             assert number not in ответ["body"], (раздел, отбор)
+
+    # По видимому пункт отбирает: номер, статус, пункт, оплата, даты
+    for ответ in django(
+        место["выдающий"],
+        *(
+            ("get", f"{пункт}?{отбор}&number={number}", None)
+            for отбор in (
+                "status=ready",
+                "pickup_point__id__exact=" + str(_пункт_заказа(pk)),
+                "ready_at__isnull=False",
+                "issued_at__isnull=True",
+                "issued_by__isnull=True",
+            )
+        ),
+    )[1:]:
+        assert number in ответ["body"]
 
     # Администратор суммы видит — и отбирает по ним как раньше
     есть, нет = django(
