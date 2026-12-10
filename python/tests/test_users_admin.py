@@ -102,6 +102,25 @@ def test_отключение_освобождает_почту(люди):
     sql("delete from users where email = 'sher@company.uz'")
 
 
+def test_отключение_закрывает_входы(люди):
+    """После «Восстановить» человек входит заново: старые входы не оживают."""
+    uid = _аккаунт("left@company.uz")
+    sql("update users set remember_token = 'старый' where id = %s", [uid])
+    sql(
+        "insert into sessions (id, user_id, payload, last_activity) values ('ушёл', %s, '', 0)",
+        [uid],
+    )
+
+    _действие(люди["superadmin"], "disable", [uid])
+
+    assert _отключён(uid) is True
+    assert sql("select id from sessions where user_id = %s", [uid]) == []
+    [(токен,)] = sql("select remember_token from users where id = %s", [uid])
+    assert токен and токен != "старый"
+
+    sql("delete from users where id = %s", [uid])
+
+
 def test_себя_не_отключить(люди):
     _действие(люди["superadmin"], "disable", [люди["superadmin"]])
 

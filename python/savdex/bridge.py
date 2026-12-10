@@ -67,17 +67,20 @@ def safe_next(value: Any) -> str:  # noqa: ANN401
     return text
 
 
-def stamp(password_hash: str | None) -> str:
+def stamp(password_hash: str | None, remember_token: str | None = None) -> str:
     """
-    Отпечаток пароля для куки входа: HMAC от хэша, коротко. Сам хэш
-    в куку не попадает; сменили пароль — отпечаток другой.
+    Отпечаток пароля и токена «запомнить меня» для куки входа: HMAC,
+    коротко. Сами они в куку не попадают; сменили пароль или закрыли все
+    входы (editing.end_everywhere — токен новый) — отпечаток другой.
     """
     if not password_hash:
         return ""
 
     key = settings.SECRET_KEY.encode()
 
-    return hmac.new(key, password_hash.encode(), hashlib.sha256).hexdigest()[:16]
+    return hmac.new(
+        key, f"{password_hash}|{remember_token or ''}".encode(), hashlib.sha256
+    ).hexdigest()[:16]
 
 
 def session_cookie(uid: int, stamp: str = "") -> str:
@@ -124,7 +127,8 @@ def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None
     with connection.cursor() as cursor:
         cursor.execute(
             "select id, name, email, is_admin, admin_role, status, admin_permissions, "
-            "must_change_password, password from users where id = %s and deleted_at is null",
+            "must_change_password, password, remember_token from users "
+            "where id = %s and deleted_at is null",
             [uid],
         )
         row = cursor.fetchone()
@@ -148,7 +152,7 @@ def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None
         role=row[4],
         status=str(row[5]),
         permissions=permissions if isinstance(permissions, dict) else {},
-        stamp=stamp(row[8]),
+        stamp=stamp(row[8], row[9]),
     )
 
     if not admin.is_admin or admin.status != "active" or bool(row[7]):

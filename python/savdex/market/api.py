@@ -24,7 +24,7 @@ from typing import Any
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
-from savdex.audit import client_ip
+from savdex.audit import client_ip, client_network
 from savdex.market import banners as market_banners
 from savdex.market import cart, cash, catalog, oneid, orders, products, sellers, warehouse
 from savdex.market.common import one, t
@@ -103,40 +103,23 @@ def _limited(ctx: Context, name: str, per_minute: int) -> JsonResponse | None:
     # многих абонентов (CGNAT): гостю предел втрое выше, чем вошедшему
     limit = per_minute if ctx.visitor.user_id is not None else per_minute * 3
 
-    if throttle.too_many(key, limit):
+    if not throttle.take(key, limit):
         response = _json({"message": "Too many requests"}, 429)
         until = laravel_cache._to_int(laravel_cache.get(f"{key}:timer") or 0)
         response["Retry-After"] = str(max(1, until - int(time.time())))
 
         return response
 
-    throttle.hit(key)
-
     return None
 
 
 def _visitor_net(request: HttpRequest) -> str | None:
     """
-    Гость для счётчика просмотров: IPv4 — адрес, IPv6 — сеть /64. У одного
-    абонента IPv6 — целая /64, и по адресу каждый запрос был бы «новым
-    гостем»: накрутка и бесконечные пометки в кэше.
+    Гость для счётчика просмотров: IPv4 — адрес, IPv6 — сеть /64
+    (audit.network). По адресу IPv6 каждый запрос был бы «новым гостем»:
+    накрутка и бесконечные пометки в кэше.
     """
-    import ipaddress
-
-    raw = client_ip(request)
-
-    if not raw:
-        return None
-
-    try:
-        address = ipaddress.ip_address(raw)
-    except ValueError:
-        return raw
-
-    if address.version == 6:
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-
-    return str(address)
+    return client_network(request) or None
 
 
 def _id(value: Any) -> int | None:  # noqa: ANN401

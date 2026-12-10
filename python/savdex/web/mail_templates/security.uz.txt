@@ -1,0 +1,19 @@
+SAVDEX: __APP_URL__
+
+# Assalomu alaykum!
+
+SAVDEX’dagi hisobingiz sozlamalarida o‘zgarish bo‘ldi:
+
+__EVENT__
+
+Ochish: __URL__
+
+Agar buni siz qilgan bo‘lsangiz, hech narsa qilish shart emas. Agar siz qilmagan bo‘lsangiz, darhol sozlamalarda parolni o‘zgartiring va qo‘llab-quvvatlash xizmatiga yozing.
+
+Hurmat bilan,
+SAVDEX
+
+«Ochish» tugmasi ishlamasa, quyidagi havolani nusxalang
+va brauzeringizning manzil satriga joylashtiring: [__URL__](__URL__)
+
+© __YEAR__ SAVDEX. Barcha huquqlar himoyalangan.

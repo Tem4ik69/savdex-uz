@@ -215,6 +215,31 @@ def client_ip(request: HttpRequest | None) -> str | None:
     return None
 
 
+def network(ip: str | None) -> str:
+    """
+    Адрес сети посетителя — ключ счётчиков и пределов (не журнала: там
+    полный адрес). IPv4 — сам адрес, IPv6 — сеть /64: столько получает один
+    абонент, и адреса внутри неё он меняет сам. IPv4 в записи IPv6 — IPv4.
+    """
+    try:
+        address = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return ip or ""
+
+    if isinstance(address, ipaddress.IPv4Address):
+        return str(address)
+
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+
+    return f"{ipaddress.IPv6Address(int(address) >> 64 << 64)}/64"
+
+
+def client_network(request: HttpRequest | None) -> str:
+    """network() адреса посетителя; нет адреса — пустая строка."""
+    return network(client_ip(request))
+
+
 def _php_json(value: Any) -> str:  # noqa: ANN401
     """
     Как каст array у Eloquent (json_encode без флагов): компактно, «/» и

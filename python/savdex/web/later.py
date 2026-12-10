@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from django.http import HttpResponse
+from django.http import HttpRequest, HttpResponse
 
 log = logging.getLogger(__name__)
 
@@ -32,5 +32,21 @@ def after(response: HttpResponse, job: Callable[[], None]) -> HttpResponse:
             log.exception("Работа после ответа не выполнена")
 
     response._resource_closers.append(run)  # type: ignore[attr-defined]
+
+    return response
+
+
+_ATTR = "_savdex_later"
+
+
+def queue(request: HttpRequest, job: Callable[[], None]) -> None:
+    """Отложить job там, где ответа ещё нет; вид отдаст ответ через flush."""
+    setattr(request, _ATTR, [*getattr(request, _ATTR, []), job])
+
+
+def flush(request: HttpRequest, response: HttpResponse) -> HttpResponse:
+    """Отложенное в запросе (queue) — после этого ответа."""
+    for job in getattr(request, _ATTR, []):
+        after(response, job)
 
     return response

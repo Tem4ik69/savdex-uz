@@ -173,6 +173,29 @@ def администратор(name: str, email: str, role: str) -> dict[str, An
     }
 
 
+def test_выдача_закрывает_прежние_входы():
+    """Сессии и «запомнить меня», открытые до выдачи, больше не действуют."""
+    почта = "old@savdex.uz"
+    _sql("delete from users where email = %s", [почта])
+    _sql(СУЩЕСТВУЮЩИЙ.format(verified="now()"))
+    [(uid,)] = _sql(
+        "update users set remember_token = 'старый' where email = %s returning id", [почта]
+    )
+    _sql(
+        "insert into sessions (id, user_id, payload, last_activity) values "
+        "('до-выдачи', %s, '', 0), ('чужая', null, '', 0)",
+        [uid],
+    )
+
+    try:
+        assert _python(почта).returncode == 0
+        assert _sql("select id from sessions") == [("чужая",)]
+        [(токен,)] = _sql("select remember_token from users where id = %s", [uid])
+        assert токен and токен != "старый"
+    finally:
+        _sql("delete from sessions")
+
+
 @pytest.mark.parametrize(
     ("подготовка", "email", "args", "строка", "вывод"),
     [

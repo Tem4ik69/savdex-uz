@@ -62,9 +62,9 @@ for step in steps:
         from django.db import connection
         from savdex import bridge
         with connection.cursor() as cursor:
-            cursor.execute("select password from users where id = %s", [step[1]])
-            [password] = cursor.fetchone()
-        cookie = bridge.session_cookie(step[1], bridge.stamp(password))
+            cursor.execute("select password, remember_token from users where id = %s", [step[1]])
+            password, token = cursor.fetchone()
+        cookie = bridge.session_cookie(step[1], bridge.stamp(password, token))
         client.cookies[bridge.COOKIE] = cookie
         out.append(cookie)
         continue
@@ -191,6 +191,21 @@ def test_кука_подписанная_другим_ключом():
 
     assert свой["status"] == 200
     assert чужой["status"] == 302
+
+
+def test_закрытые_входы_закрывают_и_админку():
+    """Вошёл, потом все входы закрыли (editing.end_everywhere) — кука не годится."""
+    uid = _сотрудник("closed@savdex.uz", remember_token="прежний")
+
+    _, до, _, после = _django(
+        ["login", uid],
+        ["get", "/py/admin/"],
+        ["sql", f"update users set remember_token = 'новый' where id = {uid}"],
+        ["get", "/py/admin/"],
+    )
+
+    assert до["status"] == 200
+    assert после["status"] == 302 and после["location"].startswith("/py/admin/login/?next=")
 
 
 def test_блокировка_действует_сразу():
