@@ -332,6 +332,11 @@ jobs:
       - name: Caddy — настройки выкладки
         run: deploy/server/caddy-check.sh
 
+      # Настройки контейнеров боевых машин — как их сольёт Docker Compose:
+      # адрес владельца базы — только у разового migrate, число прокси — своё
+      - name: Compose — настройки выкладки
+        run: bash deploy/server/compose-check.sh
+
       - name: Журнал контейнера
         if: always()
         run: |
