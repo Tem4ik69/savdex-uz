@@ -99,3 +99,24 @@ def test_тестовый_выкладывает_только_слитое():
     текст = _задачи(_текст("staging.yml"))["deploy"]
 
     assert 0 < текст.index("merge-base --is-ancestor HEAD origin/main") < текст.index("SSH_KEY:")
+
+
+# ── Владельцы выкладки (CODEOWNERS) ─────────────────────────────────
+
+
+def test_у_выкладки_и_кода_владельца_базы_есть_владельцы():
+    корень = WORKFLOWS.parents[1]
+    строки = (корень / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+    владельцы = {s.split()[0]: set(s.split()[1:]) for s in строки if s and s[0] != "#"}
+
+    for путь, кто in владельцы.items():
+        assert (корень / путь.lstrip("/")).exists(), f"{путь} — опечатка: такого файла нет"
+        assert кто == {"@Tem4ik69", "@nsayfullaev2007-dev"}, путь
+
+    assert {"/.github/workflows/", "/deploy/", "/docker/", "/Dockerfile"} <= set(владельцы)
+    # Команды, которые скрипт запуска выполняет владельцем базы
+    запуск = (корень / "docker/render-entrypoint.sh").read_text(encoding="utf-8")
+    команды = set(re.findall(r"\bpy_owner ([a-z_]+)", запуск))
+    assert команды
+    for команда in команды:
+        assert f"/python/savdex/management/commands/{команда}.py" in владельцы, команда
