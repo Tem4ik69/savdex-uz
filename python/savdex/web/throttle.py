@@ -64,13 +64,18 @@ def too_many(key: str, max_attempts: int) -> bool:
 def hit(key: str, decay: int = DECAY_SECONDS) -> int:
     """RateLimiter::increment: метка окна, счётчик, +1."""
     laravel_cache.add(f"{key}:timer", int(time.time()) + decay, decay)
-    added = laravel_cache.add(key, 0, decay)
-    hits = laravel_cache.increment(key)
 
-    if not added and hits == 1:
-        laravel_cache.put(key, 1, decay)
+    # Завести счётчик и прибавить — одним действием: между ними успели бы
+    # другие запросы
+    return laravel_cache.increment(key, seconds=decay)
 
-    return hits
+
+def take(key: str, max_attempts: int, decay: int = DECAY_SECONDS) -> bool:
+    """
+    Засчитать запрос; False — предел выбран. Решает номер, выданный hit:
+    между проверкой too_many и записью могли пройти и другие запросы.
+    """
+    return not too_many(key, max_attempts) and hit(key, decay) <= max_attempts
 
 
 def throttled(
@@ -102,14 +107,13 @@ def throttled(
 
     key = signature(first, domain)
 
-    if too_many(key, max_attempts):
+    if not take(key, max_attempts):
         bare = replace(first, locale=first.url_locale or locales.DEFAULT)
         # Заголовков Retry-After и X-RateLimit-* у отказа нет: Laravel
         # собирает страницу ошибки Inertia заново, и заголовки исключения
         # теряются — Django повторяет
         return error(bare, 429, bare=True)
 
-    hit(key)
     ctx = context(request)
     response = ctx if isinstance(ctx, HttpResponse) else view(ctx)
     response["X-RateLimit-Limit"] = str(max_attempts)

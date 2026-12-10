@@ -120,10 +120,12 @@ def login_page(request: HttpRequest) -> HttpResponse:
 
     throttle = LoginThrottle(email, client_ip(request) or "")
 
-    if throttle.locked():
+    if not throttle.claim(_agent(request)):
         return _page(request, email=email, error=_lockout(ctx, throttle), status=422)
 
     if throttle.needs_captcha():
+        throttle.release()
+
         return _page(request, email=email, error=VIA_SITE, status=422)
 
     user = guard.attempt(ctx, email, password)
@@ -132,8 +134,6 @@ def login_page(request: HttpRequest) -> HttpResponse:
     # User::canAccessPanel: администратор и активен; с выданным паролем
     # пускаем — дальше смена пароля
     if user is None or not user["is_admin"] or user["status"] != "active":
-        throttle.record_failure(_agent(request))
-
         return _page(request, email=email, error=WRONG, status=422)
 
     store = _session(ctx)

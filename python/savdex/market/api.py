@@ -103,14 +103,12 @@ def _limited(ctx: Context, name: str, per_minute: int) -> JsonResponse | None:
     # многих абонентов (CGNAT): гостю предел втрое выше, чем вошедшему
     limit = per_minute if ctx.visitor.user_id is not None else per_minute * 3
 
-    if throttle.too_many(key, limit):
+    if not throttle.take(key, limit):
         response = _json({"message": "Too many requests"}, 429)
         until = laravel_cache._to_int(laravel_cache.get(f"{key}:timer") or 0)
         response["Retry-After"] = str(max(1, until - int(time.time())))
 
         return response
-
-    throttle.hit(key)
 
     return None
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import unquote
@@ -21,10 +23,10 @@ import pytest
 
 from savdex import laravel_session
 
-from .pg_admin import KEY, sql, нужна_база, свежая_база
+from .pg_admin import KEY, PYTHON, ОКРУЖЕНИЕ, sql, нужна_база, свежая_база
 from .test_web_forms import SID, ТОКЕН, inertia, учётка
 from .test_web_session import СЕССИЯ, завести, кука, строка
-from .web_site import ПАРОЛЬ, адрес, открыть
+from .web_site import ПАРОЛЬ, САЙТ, адрес, открыть
 
 pytestmark = нужна_база
 
@@ -323,6 +325,75 @@ def test_попытки_входа_с_ipv6_по_сети(сайт, адрес_в
         assert итог["db"]["attempts"][-1][:3] == (ПОЧТА, адрес_входа, True)
     else:
         assert ошибки(итог)["email"][0].startswith(МНОГО)
+
+
+#: Двенадцать форм входа разом, в одном процессе; проверка пароля долгая —
+#: сколько раз до неё дошло
+РАЗОМ = """
+import json, sys, threading, time
+import django
+django.setup()
+from django.db import connection
+from django.test import Client
+from savdex.web import guard
+
+path, cookies, headers, body = sys.argv[1], *map(json.loads, sys.argv[2:5])
+checked, start = [], threading.Barrier(12)
+
+def slow(ctx, email, password):
+    checked.append(password)
+    time.sleep(0.5)
+
+guard.attempt = slow
+guard.attempt_forgiving = lambda *a: None
+
+def post():
+    client = Client()
+    client.cookies.load(cookies)
+    start.wait()
+    if path == "/login":
+        client.post(path, json.dumps(body), content_type="application/json", headers=headers)
+    else:
+        client.post(path, body, headers=headers)
+    connection.close()
+
+threads = [threading.Thread(target=post) for _ in range(12)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+print(len(checked))
+"""
+
+
+@pytest.mark.parametrize("path", ["/login", "/py/admin/login/"])
+def test_параллельные_попытки_входа(сайт, path):
+    """Попытка засчитывается до проверки пароля: разом — не больше пяти."""
+    сброс()()
+    завести(SID, {"_token": ТОКЕН})
+    вывод = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            РАЗОМ,
+            path,
+            json.dumps({СЕССИЯ: кука(СЕССИЯ, SID)}),
+            json.dumps({**inertia(), "Host": сайт.removeprefix("http://")}),
+            json.dumps({"email": ПОЧТА, "password": "wrong", "_token": ТОКЕН}),
+        ],
+        cwd=PYTHON,
+        env={
+            **ОКРУЖЕНИЕ,
+            **САЙТ,
+            "APP_URL": сайт,
+            "DJANGO_SETTINGS_MODULE": "savdex.settings",
+            "PYTHONPATH": str(PYTHON),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert вывод.returncode == 0, вывод.stderr[-3000:]
+    assert вывод.stdout.split()[-1] == "5"
+    assert sql("select count(*) from login_attempts where not successful") == [(5,)]
 
 
 ПО_ТЕЛЕФОНУ = {"phone": "+998 90 111-22-33", "phone_verified_at": "2026-09-01 10:00:00"}

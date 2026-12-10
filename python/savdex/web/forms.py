@@ -299,7 +299,7 @@ def _throttle(
 
     key = prefix + throttle.signature(first)
 
-    if throttle.too_many(key, max_attempts):
+    if not throttle.take(key, max_attempts, 60 * minutes):
         if first.request.headers.get("X-Inertia"):
             wait = first.t("messages.throttled")
             store = _store(first)
@@ -310,7 +310,6 @@ def _throttle(
 
         return error(bare, 429, bare=True)
 
-    throttle.hit(key, 60 * minutes)
     # Заголовки частоты — на ответ формы (actions.form)
     setattr(first.request, RATE_ATTR, (max_attempts, key))
 

@@ -52,11 +52,16 @@ class LoginThrottle:
     """
     Неудачные попытки входа по связке почта + IP — в таблице login_attempts.
     Адрес в строке полный, а счёт у IPv6 — по сети /64 (audit.network).
+
+    Порядок: claim — занять попытку до проверки пароля; пароль неверный —
+    она и остаётся неудачей, верный — record_success, до проверки не дошло
+    (капча, учётка заблокирована) — release.
     """
 
     def __init__(self, email: str, ip: str) -> None:
         self.email = email
         self.ip = ip
+        self._claimed: int | None = None
         net = network(ip)
         # Условие на столбец ip и его параметр; CASE — чтобы к inet
         # приводились только адреса IPv6
@@ -79,12 +84,12 @@ class LoginThrottle:
             return int(cursor.fetchone()[0])
 
     def account_failures(self) -> int:
-        """Неудачи по учётке со всех адресов за окно."""
+        """Неудачи по учётке со всех адресов за окно — без занятой сейчас попытки."""
         with connection.cursor() as cursor:
             cursor.execute(
                 "select count(*) from login_attempts where email = %s "
-                "and successful = false and created_at >= %s",
-                [self.email, _stamp(self._since())],
+                "and successful = false and created_at >= %s and id <> %s",
+                [self.email, _stamp(self._since()), self._claimed or 0],
             )
             return int(cursor.fetchone()[0])
 
@@ -120,11 +125,11 @@ class LoginThrottle:
 
         return max(0, int((unlocks - eloquent.now()).total_seconds()))
 
-    def _record(self, successful: bool, user_agent: str | None) -> None:
+    def _record(self, successful: bool, user_agent: str | None) -> int:
         with allowed_writes("login_attempts"), connection.cursor() as cursor:
             cursor.execute(
                 "insert into login_attempts (email, ip, successful, user_agent_hash, created_at) "
-                "values (%s, %s, %s, %s, %s)",
+                "values (%s, %s, %s, %s, %s) returning id",
                 [
                     self.email,
                     self.ip,
@@ -133,9 +138,34 @@ class LoginThrottle:
                     _stamp(eloquent.now()),
                 ],
             )
+            return int(cursor.fetchone()[0])
 
-    def record_failure(self, user_agent: str | None) -> None:
-        self._record(False, user_agent)
+    def claim(self, user_agent: str | None) -> bool:
+        """
+        Занять попытку; False — предел уже выбран. Счёт и запись — под
+        замком учётки: из параллельных запросов пароль проверят не больше
+        MAX_ATTEMPTS.
+        """
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    [f"login_attempts:{self.email}"],
+                )
+
+            if self.locked():
+                return False
+
+            self._claimed = self._record(False, user_agent)
+
+        return True
+
+    def release(self) -> None:
+        """Пароль не проверяли или он верный — занятая попытка не в счёт."""
+        with allowed_writes("login_attempts"), connection.cursor() as cursor:
+            cursor.execute("delete from login_attempts where id = %s", [self._claimed])
+
+        self._claimed = None
 
     def record_success(self, user_agent: str | None) -> None:
         """Успешный вход обнуляет счётчик."""
@@ -278,7 +308,7 @@ def login(request: HttpRequest) -> HttpResponse:
 
     throttle = LoginThrottle(email, client_ip(request) or "")
 
-    if throttle.locked():
+    if not throttle.claim(_agent(request)):
         return invalid(ctx, {"email": [_lockout(ctx, throttle)]})
 
     # Учётку перебирают с разных адресов: пароль проверяем только после
@@ -286,6 +316,8 @@ def login(request: HttpRequest) -> HttpResponse:
     if throttle.needs_captcha() and (
         problem := captcha.confirm(_session(ctx), "login", data.get("captcha"))
     ):
+        throttle.release()
+
         return invalid(ctx, {"captcha": [_captcha_problem(ctx, problem)]})
 
     remember = _boolean(data.get("remember"))
@@ -294,7 +326,6 @@ def login(request: HttpRequest) -> HttpResponse:
     )
 
     if user is None:
-        throttle.record_failure(_agent(request))
         fresh = LoginThrottle(email, client_ip(request) or "")
         message = (
             _lockout(ctx, fresh)
@@ -317,6 +348,7 @@ def login(request: HttpRequest) -> HttpResponse:
 
     # Заблокированного не пускаем даже с верным паролем
     if user["status"] != "active":
+        throttle.release()
         guard.logout(ctx, store)
         store.invalidate()
 

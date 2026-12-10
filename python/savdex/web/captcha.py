@@ -214,10 +214,8 @@ def challenge(request: HttpRequest) -> HttpResponse:
     if laravel_cache.is_file_store():
         limit = "captcha:" + hashlib.sha1(client_network(request).encode()).hexdigest()
 
-        if throttle.too_many(limit, MAX_PER_MINUTE):
+        if not throttle.take(limit, MAX_PER_MINUTE):
             return JsonResponse({"message": "too_many"}, status=429)
-
-        throttle.hit(limit)
 
     text = code()
     started[0].put(_key(purpose), {"answer": text, "expires": int(time.time()) + TTL_SECONDS})

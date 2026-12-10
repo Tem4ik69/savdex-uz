@@ -47,6 +47,21 @@ def test_кэш_в_памяти_сбрасывать_нечего(monkeypatch):
     assert laravel_cache.forget("settings.all") is True
 
 
+def test_параллельные_запросы_предела_не_обходят(settings, tmp_path, monkeypatch):
+    """Тридцать запросов разом при пределе десять — проходят ровно десять."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from savdex.web import throttle
+
+    settings.LARAVEL_ROOT = tmp_path
+    monkeypatch.setenv("CACHE_STORE", "file")
+
+    with ThreadPoolExecutor(30) as пул:
+        итоги = list(пул.map(lambda _: throttle.take("предел", 10), range(30)))
+
+    assert итоги.count(True) == 10
+
+
 def test_код_из_письма_при_любом_кэше(settings, tmp_path, monkeypatch):
     """
     Код регистрации и подтверждения почты Django пишет файлом сам —
