@@ -158,19 +158,19 @@ def _чистка(*args: str) -> str:
 def test_разовая_чистка_старых_текстов():
     свежая_база()
     чистая = компания(name="ООО «Чистая»", description="Цемент оптом")
-    грязная = компания(name="ООО «Стройбаза» 901234567", description="Пишите sale(at)baza.uz")
+    грязная = компания(name="ООО «Стройбаза» 90 123-45-67", description="Пишите sale(at)baza.uz")
     объявление(company_id=чистая, title="Цемент М400 Ташкент", description="Со склада")
     грязное = объявление(
         company_id=грязная,
         title="Цемент звоните 90 123 45 67",
         description="Со склада, тг: baza_uz",
-        unit="901234567",
+        unit="90 123-45-67",
         title_i18n={"en": "Cement call 90 123 45 67"},
     )
     отзыв(company_id=грязная, reply="Спасибо! Наш номер 90 123 45 67")
-    sql("update companies set custom_category = 'Смеси 90 123 45 67' where id = %s", [грязная])
+    sql("update companies set custom_category = 'Смеси 90 123-45-67' where id = %s", [грязная])
     for ключ, значение in (
-        ("spec_brand", "90 123 45 67"),
+        ("spec_brand", "90 123-45-67"),
         ("spec_sizes", "36 38 40 42 44 46"),
         ("spec_weight", "50 kg"),
     ):
