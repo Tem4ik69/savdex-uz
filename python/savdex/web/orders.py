@@ -462,6 +462,11 @@ def _assert_usable(ctx: Context, promo: dict[str, Any]) -> None:
     if promo["used_at"] is not None:
         raise PromoCodeRejectedError(ctx.t("messages.promo_code.used"))
 
+    _assert_alive(ctx, promo)
+
+
+def _assert_alive(ctx: Context, promo: dict[str, Any]) -> None:
+    """Срок не вышел и код не выключен — и для своего захваченного тоже."""
     expires = promo["expires_at"]
 
     # isPast(): момент с долями секунды, а срок — целыми секундами
@@ -670,6 +675,7 @@ def redeem(
         discount = promo["discount_percent"] is not None
 
         if discount and promo["used_by_company_id"] == company["id"]:
+            _assert_alive(ctx, promo)
             return "payment", _resume_discount(ctx, promo, company, user)
 
         _assert_usable(ctx, promo)

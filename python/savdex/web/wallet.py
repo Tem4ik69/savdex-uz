@@ -37,12 +37,14 @@ def ensure(company_id: int) -> dict[str, Any]:
     now = eloquent.now()
     days = int(company_plan(company_id).get("period_days") or 30)
 
+    # Два запроса разом (раскрытие и продвижение в соседних вкладках) оба
+    # видели «кошелька нет», второй падал на wallets_company_id_unique —
+    # ошибка 500. ON CONFLICT ждёт первого и тихо пропускает вставку.
     with allowed_writes("wallets"), connection.cursor() as cursor:
         cursor.execute(
             "insert into wallets (company_id, period_resets_at, created_at, updated_at) "
-            "select %s, %s, %s, %s where not exists "
-            "(select 1 from wallets where company_id = %s)",
-            [company_id, _stamp(now + timedelta(days=days)), _stamp(now), _stamp(now), company_id],
+            "values (%s, %s, %s, %s) on conflict (company_id) do nothing",
+            [company_id, _stamp(now + timedelta(days=days)), _stamp(now), _stamp(now)],
         )
         cursor.execute(
             "update wallets set period_resets_at = %s where company_id = %s "
