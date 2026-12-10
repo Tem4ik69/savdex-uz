@@ -355,9 +355,12 @@ def test_счёт_на_двух_языках(сайт, prefix, второй, п�
         assert f'<span class="alt" lang="{второй}">{подпись}</span>' in body
 
 
-@pytest.mark.parametrize("номер", ["чужой", "нет"])
+@pytest.mark.parametrize(
+    "номер", ["чужой", "нет", "abc", "12a", "١٢", "999999999999999999", "9" * 19]
+)
 def test_чужой_счёт(сайт, номер):
-    payment = _счёт("SVX-7") if номер == "чужой" else 999999
+    """Чужой, несуществующий или не номер вовсе — 404, а не ошибка 500."""
+    payment = _счёт("SVX-7") if номер == "чужой" else 999999 if номер == "нет" else номер
     д = счёт(сайт, f"/cabinet/billing/invoice/{payment}", владелец(сайт))
 
     assert д["status"] == 404
