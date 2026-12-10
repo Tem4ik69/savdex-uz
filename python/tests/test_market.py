@@ -1757,8 +1757,9 @@ def test_ошибки_формы_товара_422_а_не_500(сайт, витр
     ],
 )
 def test_гость_для_просмотров_ipv6_по_сети(monkeypatch, адрес, гость):
+    from savdex import audit
     from savdex.market import api
 
-    monkeypatch.setattr(api, "client_ip", lambda request: адрес)
+    monkeypatch.setattr(audit, "client_ip", lambda request: адрес)
 
     assert api._visitor_net(None) == гость  # type: ignore[arg-type]
