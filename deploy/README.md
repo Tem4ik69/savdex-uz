@@ -340,8 +340,10 @@ GitHub (Settings → Environments), а не в общих секретах ре�
 ```
 /opt/savdex/src           код (переключается на выкладываемый коммит)
 /opt/savdex/env           db.env — адрес базы с паролями (с машины базы):
-                          у админки — владелец (для migrate) и роль Django,
-                          у сайта — только роль Django (web-db.env);
+                          только роль Django (сайту — web-db.env);
+                          owner.env — владелец базы, только у админки и
+                          только для разового migrate: в работающих
+                          контейнерах его нет (compose.migrate.yml);
                           app.env — настройки, перенесённые с Render;
                           signals.env — адреса сигналов Healthchecks
                           приложения (MARKET_HC_PING_PAYMENTS, пишет prod.yml

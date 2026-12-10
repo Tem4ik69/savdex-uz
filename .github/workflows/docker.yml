@@ -256,8 +256,8 @@ jobs:
             -e CACHE_STORE=file -e SAVDEX_CACHE_DIR=/var/data/storage/cache
             -e SAVDEX_FORCE_HTTPS=false
             -v savdex-ci-shared:/var/data/storage)
-          # Пароль владельца (DB_URL) — только migrate и админке: на боевом
-          # у машины сайта его нет (web-db.env, prod-db.sh), и сайт должен
+          # Пароль владельца (DB_URL) — только разовому migrate: ни сайт, ни
+          # админка на боевом его не получают (prod-app.sh) и должны
           # подниматься без него
           owner=(-e DB_URL="$db")
 
@@ -270,7 +270,7 @@ jobs:
           docker run -d --name web -p 18081:18081 "${common[@]}" \
             -e PORT=18081 -e APP_URL=http://127.0.0.1:18081 \
             -e SAVDEX_MIGRATE=0 -e PYTHON_ADMIN_WORKERS=0 savdex:ci
-          docker run -d --name admin -p 18082:18082 "${common[@]}" "${owner[@]}" \
+          docker run -d --name admin -p 18082:18082 "${common[@]}" \
             -e PORT=18082 -e APP_URL=http://127.0.0.1:18082 \
             -e SAVDEX_MIGRATE=0 -e SAVDEX_BACKGROUND=0 \
             -e PYTHON_WORKERS=1 -e PYTHON_THREADS=2 -e PYTHON_ADMIN_WORKERS=2 savdex:ci

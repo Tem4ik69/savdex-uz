@@ -7,7 +7,8 @@
 #       prod-app.sh <версия> [--migrate] [--password-stdin]
 #
 # --migrate (машина админки) — до перезапуска разовый запуск migrate:
-#   схема, справочники, администратор. Сайт и админка сами схему не
+#   схема, справочники, администратор — владельцем базы; больше нигде его
+#   адреса (DB_URL) нет. Сайт и админка сами схему не
 #   трогают (SAVDEX_MIGRATE=0), поэтому изменения базы должны быть
 #   совместимы с предыдущей версией кода: какое-то время она работает
 #   на машине сайта с новой схемой.
@@ -79,6 +80,23 @@ if [ "$ROLE" = web ]; then
         fi
     done
 fi
+
+# Машина админки: адрес владельца базы (DB_URL) — отдельным файлом, только
+# разовому запуску migrate (compose.migrate.yml). Самой админке и фоновым
+# задачам он не нужен: схему они не трогают (SAVDEX_MIGRATE=0) и работают
+# ролью Django. db.env приходит с машины базы с обоими адресами при каждом
+# релизе (prod.yml) и здесь делится
+if [ "$ROLE" = admin ]; then
+    if grep -q '^DB_URL=' "$ENV_DIR/db.env"; then
+        grep '^DB_URL=' "$ENV_DIR/db.env" > "$ENV_DIR/owner.env"
+        sed -i '/^DB_URL=/d' "$ENV_DIR/db.env"
+    fi
+    if [ "$migrate" = 1 ] && [ ! -s "$ENV_DIR/owner.env" ]; then
+        echo "ОШИБКА: нет адреса владельца базы (DB_URL) — схему менять нечем. Его присылает prod.yml с машины базы." >&2
+        exit 1
+    fi
+fi
+
 if ! docker image inspect "savdex:$TAG" > /dev/null 2>&1; then
     echo "ОШИБКА: на машине нет образа savdex:$TAG — его присылает prod-build.sh с машины админки." >&2
     exit 1
@@ -245,6 +263,13 @@ compose() {
         -f "$SRC/deploy/prod/app/$overlay" --env-file "$ENV_DIR/compose.env" "${@:2}"
 }
 
+# То же с адресом владельца базы — только для разового migrate
+compose_owner() {
+    SAVDEX_TAG="$1" docker compose -f "$SRC/deploy/prod/app/compose.yml" \
+        -f "$SRC/deploy/prod/app/$overlay" -f "$SRC/deploy/prod/app/compose.migrate.yml" \
+        --env-file "$ENV_DIR/compose.env" "${@:2}"
+}
+
 wait_healthy() {
     local container status
     container=$(compose "$1" ps -q app)
@@ -279,7 +304,7 @@ previous=$(cat "$APP_HOME/current-tag" 2>/dev/null || true)
 
 if [ "$migrate" = 1 ]; then
     echo "── Схема базы: savdex:$TAG migrate"
-    if ! compose "$TAG" run --rm --no-deps -T app migrate 2>&1 | redact; then
+    if ! compose_owner "$TAG" run --rm --no-deps -T app migrate 2>&1 | redact; then
         echo "ОШИБКА: миграция не прошла — версия не выкладывается." >&2
         exit 1
     fi

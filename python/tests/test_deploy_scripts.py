@@ -228,3 +228,34 @@ def test_настройки_прокси_с_render_не_переносятся()
     строки = [s for s in итог.stdout.decode().splitlines() if not s.startswith("#")]
 
     assert строки == ["APP_KEY='k'", "MAIL_HOST='m'"]
+
+
+def test_адрес_владельца_базы_только_у_migrate(tmp_path: Path):
+    _, env_dir = _роль(tmp_path, "admin")
+
+    # Контейнеру админки — db.env без владельца
+    assert set(_переменные(env_dir / "db.env")) == {"DB_CONNECTION", "DJANGO_DATABASE_URL"}
+    assert set(_переменные(env_dir / "owner.env")) == {"DB_URL"}
+
+    вызовы = (tmp_path / "log").read_text(encoding="utf-8").splitlines()
+    migrate = [в for в in вызовы if в.endswith("app migrate")]
+    assert len(migrate) == 1 and "compose.migrate.yml" in migrate[0]
+    assert not any("compose.migrate.yml" in в for в in вызовы if в not in migrate)
+
+    файлы = {f.name: f.read_text("utf-8") for f in (КОРЕНЬ / "deploy/prod/app").glob("*.yml")}
+    assert [f for f, текст in файлы.items() if "/env/owner.env" in текст] == ["compose.migrate.yml"]
+
+
+def test_без_адреса_владельца_migrate_не_идёт(tmp_path: Path):
+    _роль(tmp_path, "admin")
+    (tmp_path / "env" / "owner.env").unlink()
+    итог = _bash(
+        'bash "$SCRIPT" abc123 --migrate < /dev/null',
+        SCRIPT=(СЕРВЕР / "prod-app.sh").as_posix(),
+        SAVDEX_ROLE="admin",
+        SAVDEX_HOME=tmp_path.as_posix(),
+        DB_IP="10.0.1.30",
+        ADMIN_IP="10.0.1.16",
+    )
+
+    assert итог.returncode == 1 and "нет адреса владельца базы" in итог.stderr
