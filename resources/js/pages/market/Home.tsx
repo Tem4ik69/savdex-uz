@@ -8,6 +8,7 @@ import { api, useApi } from '@/market/api';
 import { BANNERS, COUPONS, STORIES, type ServerBanner } from '@/market/content';
 import { sum } from '@/market/format';
 import { lang } from '@/market/lang';
+import { useMarketPreview } from '@/market/preview';
 import { useCategories } from '@/market/store';
 import type { MarketListing, MarketProduct } from '@/market/types';
 import { homeText } from '@/market/text/home';
@@ -27,6 +28,9 @@ const discount = (p: MarketProduct) => (p.oldPrice ? Math.round((1 - p.price / p
  */
 export default function MarketHome() {
     const L = lang(homeText);
+    // Бета на боевом: без запасных баннеров и купонов (их на сервере нет —
+    // это образцы) и без «Стать продавцом»: только настоящие товары
+    const preview = useMarketPreview();
     const categories = useCategories();
     const sale = useApi<MarketListing>('catalog?only=sale');
     const deals = [...(sale.data?.items ?? [])].sort((a, b) => discount(b) - discount(a)).slice(0, 3);
@@ -59,10 +63,10 @@ export default function MarketHome() {
                             {!sale.loading && deals.length === 0 && <p className="mk-flash-empty">{L.dealsEmpty}</p>}
                         </div>
                     </section>
-                    <Banners />
+                    <Banners preview={preview} />
                 </div>
 
-                <Coupons />
+                {!preview && <Coupons />}
 
                 {categories !== null && categories.length > 0 && (
                     <Row className="mk-cats" label={L.categories}>
@@ -82,13 +86,15 @@ export default function MarketHome() {
 
                 <Feed />
 
-                <aside className="mk-strip">
-                    <span>
-                        {L.sellTitle}
-                        <small>{L.sellText}</small>
-                    </span>
-                    <Link href={routes.marketSell}>{L.sellCta}</Link>
-                </aside>
+                {!preview && (
+                    <aside className="mk-strip">
+                        <span>
+                            {L.sellTitle}
+                            <small>{L.sellText}</small>
+                        </span>
+                        <Link href={routes.marketSell}>{L.sellCta}</Link>
+                    </aside>
+                )}
             </div>
         </MarketLayout>
     );
@@ -350,7 +356,7 @@ function Countdown() {
  * Баннеры — из админки (место slider); пока там пусто — запасные из
  * вёрстки, чтобы первый экран не оставался без баннера.
  */
-function Banners() {
+function Banners({ preview }: { preview: boolean }) {
     const L = lang(homeText);
     const fallback = lang(BANNERS);
     const { data } = useApi<{ banners: ServerBanner[] }>('banners?place=slider');
@@ -395,6 +401,22 @@ function Banners() {
             <section className="mk-banner mk-banner--image" aria-roledescription={L.carousel} aria-label={L.promos} {...hold}>
                 {banner.url ? <a href={banner.url}>{picture}</a> : picture}
                 {dots}
+            </section>
+        );
+    }
+
+    // Бета: баннеров в админке нет — вместо образцов один честный: «скоро откроется»
+    if (preview) {
+        return (
+            <section className="mk-banner" aria-label={L.promos}>
+                <div>
+                    <small>{L.betaEyebrow}</small>
+                    <h2>{L.betaTitle}</h2>
+                    <p>{L.betaText}</p>
+                </div>
+                <div className="mk-banner-art" aria-hidden>
+                    🛍️
+                </div>
             </section>
         );
     }

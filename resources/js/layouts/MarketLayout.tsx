@@ -38,7 +38,9 @@ export function MarketLayout({
     children: ReactNode;
 }) {
     const L = lang(layoutText);
-    const { auth, marketLinks, marketDemo } = usePage<SharedProps>().props;
+    const { auth, marketLinks, marketDemo, marketPreview } = usePage<SharedProps>().props;
+    // Бета на боевом: только просмотр — без корзины, избранного, заказов и «Стать продавцом»
+    const preview = marketPreview === true;
     // На своём адресе маркетплейса «/» — его главная: на основной сайт —
     // полным адресом и обычной ссылкой (другой домен, не переход Inertia)
     const site = marketLinks?.base === '' && marketLinks.site ? marketLinks.site : null;
@@ -48,7 +50,7 @@ export function MarketLayout({
     const notice = useNotice();
     const account = auth.user ? routes.cabinet : routes.loginBack();
 
-    useEffect(() => startSession(userId), [userId]);
+    useEffect(() => startSession(userId, preview), [userId, preview]);
 
     return (
         <div className="mk">
@@ -71,13 +73,24 @@ export function MarketLayout({
                 </div>
             )}
 
+            {preview && (
+                <div className="mk-demo mk-demo--beta" role="note">
+                    <div className="mk-in">
+                        <FlaskConical size={18} aria-hidden />
+                        <p>
+                            <b>{L.betaTitle}.</b> {L.betaText}
+                        </p>
+                    </div>
+                </div>
+            )}
+
             <div className="mk-util">
                 <div className="mk-in">
                     <span>
                         <MapPin size={13} aria-hidden /> {L.pickupNote}
                     </span>
                     <nav aria-label={L.utilityMenu}>
-                        <Link href={routes.marketSell}>{L.becomeSeller}</Link>
+                        {!preview && <Link href={routes.marketSell}>{L.becomeSeller}</Link>}
                         {site ? <a href={`${site}${localize('/')}`}>savdex.uz</a> : <Link href={routes.home}>savdex.uz</Link>}
                         <Link href={routes.help}>{L.help}</Link>
                     </nav>
@@ -92,24 +105,29 @@ export function MarketLayout({
                         </span>
                         <i>Market</i>
                         {marketDemo && <em className="mk-logo__demo">{L.demoBadge}</em>}
+                        {preview && <em className="mk-logo__demo mk-logo__demo--beta">{L.betaBadge}</em>}
                     </Link>
                     <CatalogMenu />
                     <SearchBox key={search} initial={search} />
                     <nav className="mk-nav" aria-label={L.buyerMenu}>
-                        <Link href={`${routes.marketCatalog}?only=fav`}>
-                            <Heart size={20} aria-hidden />
-                            {L.favorites}
-                            {liked > 0 && <span className="mk-count">{liked}</span>}
-                        </Link>
-                        <Link href={routes.marketOrders}>
-                            <Package size={20} aria-hidden />
-                            {L.orders}
-                        </Link>
-                        <Link href={routes.marketCart}>
-                            <ShoppingCart size={20} aria-hidden />
-                            {L.cart}
-                            {inCart > 0 && <span className="mk-count">{inCart}</span>}
-                        </Link>
+                        {!preview && (
+                            <>
+                                <Link href={`${routes.marketCatalog}?only=fav`}>
+                                    <Heart size={20} aria-hidden />
+                                    {L.favorites}
+                                    {liked > 0 && <span className="mk-count">{liked}</span>}
+                                </Link>
+                                <Link href={routes.marketOrders}>
+                                    <Package size={20} aria-hidden />
+                                    {L.orders}
+                                </Link>
+                                <Link href={routes.marketCart}>
+                                    <ShoppingCart size={20} aria-hidden />
+                                    {L.cart}
+                                    {inCart > 0 && <span className="mk-count">{inCart}</span>}
+                                </Link>
+                            </>
+                        )}
                         <Link href={account}>
                             <User size={20} aria-hidden />
                             {auth.user ? L.cabinet : L.login}
@@ -139,15 +157,19 @@ export function MarketLayout({
                     <LayoutGrid size={20} aria-hidden />
                     {L.catalog}
                 </Link>
-                <Link href={routes.marketCart} aria-current={tab === 'cart' ? 'page' : undefined}>
-                    <ShoppingCart size={20} aria-hidden />
-                    {L.cart}
-                    {inCart > 0 && <span className="mk-count">{inCart}</span>}
-                </Link>
-                <Link href={routes.marketOrders} aria-current={tab === 'orders' ? 'page' : undefined}>
-                    <Package size={20} aria-hidden />
-                    {L.orders}
-                </Link>
+                {!preview && (
+                    <>
+                        <Link href={routes.marketCart} aria-current={tab === 'cart' ? 'page' : undefined}>
+                            <ShoppingCart size={20} aria-hidden />
+                            {L.cart}
+                            {inCart > 0 && <span className="mk-count">{inCart}</span>}
+                        </Link>
+                        <Link href={routes.marketOrders} aria-current={tab === 'orders' ? 'page' : undefined}>
+                            <Package size={20} aria-hidden />
+                            {L.orders}
+                        </Link>
+                    </>
+                )}
                 <Link href={account}>
                     <User size={20} aria-hidden />
                     {auth.user ? L.cabinet : L.login}

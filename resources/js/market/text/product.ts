@@ -3,6 +3,7 @@ import { plural, sum } from '@/market/format';
 /** Тексты страницы товара (pages/market/Product.tsx). */
 const ru = {
     notFoundTitle: 'Товар не найден · SavdEx Market',
+    betaBuy: 'Покупки откроются, когда маркетплейс запустится.',
     missing: 'Такого товара нет',
     failed: 'Товар не загрузился',
     missingText: 'Возможно, продавец снял его с продажи или ссылка устарела.',
@@ -40,6 +41,7 @@ const ru = {
 
 const uz: typeof ru = {
     notFoundTitle: 'Mahsulot topilmadi · SavdEx Market',
+    betaBuy: 'Xaridlar marketpleys ishga tushganda ochiladi.',
     missing: 'Bunday mahsulot yo‘q',
     failed: 'Mahsulot yuklanmadi',
     missingText: 'Ehtimol, sotuvchi uni sotuvdan olgan yoki havola eskirgan.',

@@ -68,14 +68,15 @@ interface MenuItem {
  * заказчика — тот же запрос, и отдельный пункт в ленте разделов
  * заставлял искать её дважды.
  */
-function menu(market: boolean): MenuItem[] {
+function menu(market: boolean, preview: boolean): MenuItem[] {
     const rfq = `${routes.catalog}?type=demand`;
 
     return [
-        // Маркетплейс — первым: на видном месте (ТЗ 18.11). Пока он не
-        // запущен, на боевом пункта нет — сервер присылает market: false
-        // Кнопкой, а не ссылкой в ряд — чтобы его заметили (Максуд, 07.12)
-        ...(market ? [{ href: routes.market, label: t('nav.market'), accent: true }] : []),
+        // Маркетплейс — первым: на видном месте (ТЗ 18.11). Кнопкой, а не
+        // ссылкой в ряд — чтобы его заметили (Максуд, 07.12). Пока он не
+        // запущен, на боевом — бета (marketPreview): «Маркетплейс beta»
+        // ведёт на «Скоро откроется» (Тимур, 09.12)
+        ...(market || preview ? [{ href: market ? routes.market : routes.marketSoon, label: t('nav.market'), accent: true }] : []),
         { href: routes.companies, label: t('nav.companies') },
         {
             href: routes.catalog,
@@ -725,7 +726,7 @@ export function SiteHeader() {
     const locale = props.locale ?? 'ru';
     const localeLinks = props.localeLinks ?? [];
     const brandLogo = useBrandLogo();
-    const items = menu(props.market === true);
+    const items = menu(props.market === true, props.marketPreview === true);
     /*
      * Язык из адреса убирается: пути в routes.* записаны без него,
      * и на узбекской версии активный пункт меню не подсвечивался бы.
@@ -903,6 +904,7 @@ export function SiteHeader() {
                                     {item.accent && <Store aria-hidden />}
                                     {item.label}
                                     {item.accent && props.marketDemo === true && <span className="subnav-market__demo">{t('nav.market_demo')}</span>}
+                                    {item.accent && props.marketPreview === true && <span className="subnav-market__demo">beta</span>}
                                 </Link>
                             ),
                         )}
@@ -926,6 +928,7 @@ export function SiteHeader() {
                                 {item.accent && <Store aria-hidden className="size-5" />}
                                 {item.label}
                                 {item.accent && props.marketDemo === true && <span className="subnav-market__demo">{t('nav.market_demo')}</span>}
+                                {item.accent && props.marketPreview === true && <span className="subnav-market__demo">beta</span>}
                             </Link>
                             {/* Подразделы на телефоне — отступом под пунктом:
                                 наведения там нет, всплывать меню не может */}
