@@ -53,6 +53,15 @@ type Errors = Partial<Record<keyof CompanyInfo | 'message', string>>;
 /** Сведения, по которым модератор проверял компанию (VERIFIED_FIELDS на сервере) */
 const VERIFIED_FIELDS = ['name', 'legal_name', 'tin'] as const;
 
+/** Для сравнения: регистр и лишние пробелы (у номера — и дефисы) не в счёт, как на сервере */
+function verifiedValue(field: (typeof VERIFIED_FIELDS)[number], value: string | null): string {
+    const text = (value ?? '').trim();
+
+    return field === 'tin'
+        ? text.replace(/[\s\-‐‑–—]+/g, '').toUpperCase()
+        : text.replace(/\s+/g, ' ').toLowerCase();
+}
+
 const ENDPOINT = `${routes.cabinetSettings}/company-info`;
 
 /** Запрос JSON к Laravel: токен из куки XSRF, как у автосохранения мастера объявлений. */
@@ -139,7 +148,7 @@ export function CompanyInfoPanel() {
 
     const losesVerification =
         payload.verified &&
-        VERIFIED_FIELDS.some((f) => isFilled(original[f]) && (original[f] ?? '').trim() !== (data[f] ?? '').trim());
+        VERIFIED_FIELDS.some((f) => isFilled(original[f]) && verifiedValue(f, original[f]) !== verifiedValue(f, data[f]));
 
     async function save() {
         // Смена заполненного запускает полгода ожидания, а у проверенной

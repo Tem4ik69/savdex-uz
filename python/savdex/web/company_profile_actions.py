@@ -139,14 +139,27 @@ VERIFIED_FIELDS = ("name", "legal_name", "tin")
 VERIFICATION_DOCUMENTS = ("registration", "license", "certificate", "quality")
 
 
+def _verified_value(field: str, value: Any) -> str | None:  # noqa: ANN401
+    """Сведение для сравнения: регистр и лишние пробелы (у номера — и дефисы) не в счёт."""
+    text = _profile_value(field, value)
+
+    if text is None:
+        return None
+
+    if field == "tin":
+        return str(tin_rules.normalize(text))
+
+    return " ".join(text.split()).casefold()
+
+
 def replaced_verified_fields(company: dict[str, Any], fields: dict[str, Any]) -> list[str]:
     """Какие из проверенных сведений стали другими; заполнить пустое — не смена."""
     return [
         field
         for field in VERIFIED_FIELDS
         if field in fields
-        and (current := _profile_value(field, company.get(field))) is not None
-        and current != _profile_value(field, fields[field])
+        and (current := _verified_value(field, company.get(field))) is not None
+        and current != _verified_value(field, fields[field])
     ]
 
 
