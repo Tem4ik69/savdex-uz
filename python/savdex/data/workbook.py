@@ -661,10 +661,14 @@ def extract_photos(content: bytes, into: Path, sheet: str | None = None) -> dict
     картинка), xl/media/* (сами файлы). Картинка принадлежит строке, где
     её верхний левый угол; absoluteAnchor (без ячейки) пропускается,
     внешние картинки по ссылке — тоже. Лист — по имени вкладки, без
-    имени — первый. Файлы кладутся на диск, а не держатся в памяти.
+    имени — первый. Файлы кладутся на диск, а не держатся в памяти;
+    картинка, вставленная несколько раз, — один файл. Больше пределов
+    (xlsx_limits) — TooLargeError.
 
     Номер строки — с единицы, как в Excel; в строке — по порядку колонок.
     """
+    from savdex.data import xlsx_limits
+
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except (zipfile.BadZipFile, OSError):
@@ -688,11 +692,17 @@ def extract_photos(content: bytes, into: Path, sheet: str | None = None) -> dict
 
         media = _relation_targets(archive, drawing)
         rows: dict[int, list[tuple[int, str]]] = {}
+        pictures = 0
 
         for anchor in _children(root, _DRAWING):
             placed = _anchored(anchor, media)
 
             if placed is not None:
+                pictures += 1
+
+                if pictures > xlsx_limits.MAX_PICTURES:
+                    raise xlsx_limits.too_many_pictures()
+
                 row, column, target = placed
                 rows.setdefault(row, []).append((column, target))
 
@@ -735,28 +745,44 @@ def _save_photos(
     except OSError:
         return {}
 
+    from savdex.data import xlsx_limits
+
     saved: dict[int, list[Path]] = {}
-    number = 0
+    # Часть книги → её файл на диске; None — прочитать не удалось
+    written: dict[str, Path | None] = {}
+    total = 0
 
     for row in sorted(rows):
         for _column, part in sorted(rows[row], key=lambda picture: picture[0]):
-            try:
-                binary = archive.read(part)
-            except Exception:  # как getFromName(): битая или отсутствующая часть — false
-                continue
+            if part not in written:
+                written[part] = None
 
-            if binary == b"":
-                continue
+                try:
+                    binary = xlsx_limits.read_part(archive, part, xlsx_limits.MAX_MEDIA_FILE)
+                except xlsx_limits.TooLargeError:
+                    raise
+                except Exception:  # как getFromName(): битая или отсутствующая часть — false
+                    continue
 
-            number += 1
-            path = into / f"{number}-{posixpath.basename(part)}"
+                total += len(binary)
 
-            try:
-                path.write_bytes(binary)
-            except OSError:
-                continue
+                if total > xlsx_limits.MAX_MEDIA:
+                    raise xlsx_limits.too_many_pictures()
 
-            saved.setdefault(row, []).append(path)
+                if binary == b"":
+                    continue
+
+                path = into / f"{len(written)}-{posixpath.basename(part)}"
+
+                try:
+                    path.write_bytes(binary)
+                except OSError:
+                    continue
+
+                written[part] = path
+
+            if (file := written[part]) is not None:
+                saved.setdefault(row, []).append(file)
 
     return saved
 
@@ -860,11 +886,15 @@ def _xml(archive: zipfile.ZipFile, part: str) -> ElementTree.Element | None:
     превращает «безобидный» XML в бомбу из вложенных сущностей, а у
     настоящих книг DOCTYPE не бывает.
     """
+    from savdex.data import xlsx_limits
+
     if part == "":
         return None
 
     try:
-        source = archive.read(part)
+        source = xlsx_limits.read_part(archive, part, xlsx_limits.MAX_XML_PART)
+    except xlsx_limits.TooLargeError:
+        raise
     except Exception:
         return None
 
@@ -1357,6 +1387,8 @@ class _Import:
     unknown_company: str | None = None
 
     def run(self, content: bytes) -> WorkbookResult:
+        from savdex.data import xlsx_limits
+
         result = _empty()
         sheets = self._sheets(content, result)
         roles = self._roles(sheets, result)
@@ -1373,7 +1405,10 @@ class _Import:
         named = bool(translations)
 
         with tempfile.TemporaryDirectory(prefix="listing-workbook-") as directory:
-            photos = extract_photos(content, Path(directory), master.name)
+            try:
+                photos = extract_photos(content, Path(directory), master.name)
+            except xlsx_limits.TooLargeError as error:
+                raise UnreadableWorkbookError(str(error)) from error
 
             for offset, row in master.rows.items():
                 if not row.fields and row.number not in photos:

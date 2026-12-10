@@ -138,6 +138,33 @@ def test_включить_и_забрать(люди):
     assert ключ not in json.dumps(строка["changes"], ensure_ascii=False)
 
 
+@pytest.mark.parametrize(
+    ("заголовок", "адрес", "status"),
+    [
+        ("Bearer {ключ}", "", 200),
+        ("bearer {ключ}", "", 200),
+        ("Bearer чужой", "", 404),
+        ("Basic {ключ}", "", 404),
+        # Старый способ рядом с чужой схемой (пароль тестового сайта)
+        ("Basic YTpi", "?key={ключ}", 200),
+        ("", "", 404),
+    ],
+)
+def test_ключ_заголовком(monkeypatch, заголовок, адрес, status):
+    from django.test import RequestFactory
+
+    from savdex.data import meyos
+
+    ключ = "k" * 32
+    monkeypatch.setattr(meyos, "current", lambda: meyos.State(enabled=True, key=ключ))
+    monkeypatch.setattr(meyos, "payload", lambda: {"items": []})
+    запрос = RequestFactory().get(
+        FEED + адрес.format(ключ=ключ), HTTP_AUTHORIZATION=заголовок.format(ключ=ключ)
+    )
+
+    assert meyos.feed(запрос).status_code == status
+
+
 def test_новая_ссылка_и_выключение(люди):
     _act(люди["admin"], "enable")
     прежний = _ключ()

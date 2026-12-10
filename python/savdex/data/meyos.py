@@ -12,8 +12,9 @@
 
 - «Скачать JSON» на странице админки — файл, который отправляют вручную;
   работает всегда;
-- постоянная ссылка /feeds/meyos.json?key=… — сайт MEYOS забирает
-  свежий список сам. По умолчанию выключена; включают и выдают новую
+- постоянная ссылка /feeds/meyos.json — сайт MEYOS забирает свежий
+  список сам; ключ — заголовком Authorization: Bearer … или, как раньше,
+  в адресе (?key=…). По умолчанию выключена; включают и выдают новую
   ссылку (старая сразу перестаёт работать) суперадмин и администратор
   (право integrations). Выключенная или с чужим ключом — 404: не
   подтверждаем, что ссылка вообще есть.
@@ -130,10 +131,23 @@ def _json(data: dict[str, Any], *, status: int = 200) -> HttpResponse:
 # ── Постоянная ссылка ───────────────────────────────────────────────
 
 
+def _given_key(request: HttpRequest) -> str:
+    """
+    Ключ из запроса: заголовок Authorization: Bearer — он не остаётся в
+    журналах и истории, в отличие от адреса; нет его — ?key=…
+    """
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+
+    return request.GET.get("key", "")
+
+
 def feed(request: HttpRequest) -> HttpResponse:
-    """/feeds/meyos.json?key=…: только включённая и только со своим ключом."""
+    """/feeds/meyos.json: только включённая и только со своим ключом."""
     state = current()
-    given = request.GET.get("key", "")
+    given = _given_key(request)
 
     # Байтами: строки с не-ASCII compare_digest не сравнивает (TypeError, 500)
     if not (

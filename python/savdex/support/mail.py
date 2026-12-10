@@ -13,11 +13,13 @@ IMAP (SUPPORT_IMAP_HOST, _PORT, _USERNAME, _PASSWORD, _FOLDER) и по кажд�
   письмо с подсмотренным номером заводит своё обращение. Закрытое или
   ждавшее клиента обращение снова открыто; цитата прошлой переписки
   отрезается. Номер в теме и прежние письма клиента — только у письма,
-  чей отправитель подтверждён (DKIM/SPF/DMARC в Authentication-Results,
-  authentic): «From» подделывается свободно;
+  чей отправитель подтверждён (DKIM/SPF/DMARC в Authentication-Results
+  своего сервера — SUPPORT_MAIL_AUTHSERV_ID, authentic): «From»
+  подделывается свободно. Не задана — не подтверждён никто;
 - иначе — новое обращение «Почта»: тема, имя и почта отправителя; есть
   на площадке пользователь с этой почтой и отправитель подтверждён —
-  обращение сразу его и его компании;
+  обращение сразу его и его компании; не подтверждён — внутренняя
+  заметка оператору;
 - вложения — в закрытое хранилище (storage/app/private/support/…),
   скачиваются из админки;
 - одно письмо дважды не заводится (Message-ID в support_messages);
@@ -87,6 +89,13 @@ MIN_IMAGE_BYTES = 8 * 1024
 
 #: Текст сообщения — не длиннее
 MAX_BODY = 50_000
+
+#: Заметка оператору в обращении из письма без подтверждённого отправителя
+UNCONFIRMED = (
+    "Отправитель не подтверждён: почтовый сервер не проверил, что письмо правда от {email}. "
+    "Обращение не привязано к учётной записи. Не сообщайте в ответе данных клиента и "
+    "не меняйте ничего в его учётной записи, пока не убедитесь, что пишет он."
+)
 
 #: Номер обращения в теме письма: «[№123]» или «[#123]»
 _TAG = re.compile(r"\[\s*(?:№|#)\s*(\d{1,18})\s*\]")
@@ -264,7 +273,19 @@ def _header(message: EmailMessage, name: str) -> str:
 
 
 #: «dkim=pass header.d=mebel.uz», «spf=pass smtp.mailfrom=aziz@mebel.uz»
-_AUTH_DOMAIN = re.compile(r"\b(?:header\.d|header\.i|smtp\.mailfrom|header\.from)=([^\s;()]+)")
+_AUTH_DOMAIN = re.compile(r"(?<!\S)(?:header\.d|header\.i|smtp\.mailfrom)=([^\s;()]+)")
+
+#: «dmarc=pass header.from=mebel.uz»
+_DMARC_DOMAIN = re.compile(r"(?<!\S)header\.from=([^\s;()]+)")
+
+#: Строки в кавычках и пояснения в скобках: их значения — не результаты проверки
+_QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
+_COMMENT = re.compile(r"\([^()]*\)")
+
+
+def authserv_id() -> str:
+    """Имя своего почтового сервера в Authentication-Results; пусто — не задано."""
+    return _env("SUPPORT_MAIL_AUTHSERV_ID").lower()
 
 
 def _aligned(domain: str, sender: str) -> bool:
@@ -286,29 +307,34 @@ def authentic(message: EmailMessage, from_email: str) -> bool:
     клиента» привязалось бы к его учётной записи и компании или дописалось
     бы в его обращение по номеру «[№123]» из темы.
 
-    Верхний Authentication-Results — тот, что поставил наш сервер; ниже
-    могут быть присланные самим отправителем. SUPPORT_MAIL_AUTHSERV_ID
-    (например, mx.zohomail.com) — ещё и сверить, чей он.
+    Верим только верхнему Authentication-Results и только с именем своего
+    сервера — SUPPORT_MAIL_AUTHSERV_ID (например, mx.zohomail.com). Имя не
+    задано — не подтверждён никто. Домен DMARC (header.from) и подписи
+    сверяется с доменом «From»; двух отправителей в письме быть не должно.
     """
+    expected = authserv_id()
     headers = message.get_all("Authentication-Results", failobj=[])
+    senders = getaddresses([str(v) for k, v in message.raw_items() if k.lower() == "from"])
     sender = from_email.rsplit("@", 1)[-1].lower()
 
-    if not headers or "@" not in from_email:
+    if not expected or not headers or "@" not in from_email or len(senders) != 1:
         return False
 
-    service, *results = str(headers[0]).split(";")
-    expected = _env("SUPPORT_MAIL_AUTHSERV_ID").lower()
+    verdict = _COMMENT.sub(" ", _QUOTED.sub(" ", str(headers[0])))
+    service, *results = verdict.split(";")
 
-    if expected and service.strip().split()[0:1] != [expected]:
+    if '"' in verdict or service.lower().split()[0:1] != [expected]:
         return False
 
     for result in results:
-        result = " ".join(result.split()).lower()
+        words = result.lower().split()
+        method = words[0] if words else ""
+        result = " ".join(words)
 
-        if result.startswith("dmarc=pass"):
+        if method == "dmarc=pass" and _DMARC_DOMAIN.findall(result) == [sender]:
             return True
 
-        if result.startswith(("dkim=pass", "spf=pass")) and any(
+        if method in ("dkim=pass", "spf=pass") and any(
             _aligned(domain, sender) for domain in _AUTH_DOMAIN.findall(result)
         ):
             return True
@@ -603,6 +629,15 @@ def accept(raw: bytes) -> Outcome:
             email_message_id=letter.message_id or None,
         ).save()
 
+        if created and not letter.authentic:
+            # Оператору — в карточке: за кого пишут, а не кто пишет
+            Message(
+                ticket_id=ticket.pk,
+                from_staff=True,
+                is_internal=True,
+                body=UNCONFIRMED.format(email=letter.from_email),
+            ).save()
+
     if created:
         audit.record(
             connection,
@@ -694,6 +729,13 @@ def run(limit: int = LIMIT) -> Pass:
         box.select(settings.folder)
         _, found = box.uid("search", None, "UNSEEN")  # type: ignore[arg-type]
         uids = (found[0] or b"").split()[:limit] if found else []
+
+        # Только когда есть что разбирать, а не каждую минуту
+        if uids and not authserv_id():
+            log.warning(
+                "SUPPORT_MAIL_AUTHSERV_ID не задана: письма не привязываются к учётным записям "
+                "(docs/support-mail.md)"
+            )
 
         for uid in uids:
             _, fetched = box.uid("fetch", uid.decode(), "(BODY.PEEK[])")

@@ -35,7 +35,6 @@ from savdex.web.listing_actions import _notify_company, _stamp
 from savdex.web.phpquery import php_int
 from savdex.web.shared import Context, email_ok
 from savdex.web.tenders import _admin
-from savdex.web.views import not_found
 from savdex.web.visibility import company_visible
 
 BLOCKED = "blocked"
@@ -234,9 +233,6 @@ def _unlock(
     if company["status"] == BLOCKED:
         return False, ctx.t("messages.unlock.company_blocked")
 
-    if target["status"] == BLOCKED:
-        return False, ctx.t("messages.unlock.target_blocked")
-
     # Уже открыт — повторно не списываем
     if _existing(company["id"], target["id"]) is not None:
         return True, ctx.t("messages.unlock.already_open")
@@ -281,11 +277,17 @@ def unlock(request: HttpRequest, slug: str) -> HttpResponse:
         "select * from companies where slug = %s and deleted_at is null limit 1", [slug]
     )
 
-    # Скрытая или ещё не проверенная компания посетителям не видна — и её
-    # контакты не раскрываются (visibility.company_visible). Заблокированной
-    # — свой ответ ниже (messages.unlock.target_blocked)
-    if not targets or (targets[0]["status"] != BLOCKED and not company_visible(targets[0])):
-        return not_found(ctx)
+    own = company_of(ctx)
+
+    # Компания, которой посетителям не видно (visibility.company_visible), —
+    # скрытая, на проверке, заблокированная — и которой нет вовсе: ответ один
+    # и тот же, почему её не видно, он не говорит. Своя — с ответом ниже
+    if not targets or not (
+        company_visible(targets[0]) or (own is not None and own["id"] == targets[0]["id"])
+    ):
+        flash(ctx, "error", ctx.t("messages.unlock.target_unavailable"))
+
+        return back(ctx)
 
     target = targets[0]
     listing = None

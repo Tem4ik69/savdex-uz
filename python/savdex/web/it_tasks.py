@@ -22,10 +22,10 @@ from savdex.web.directory import _named, logo_url
 from savdex.web.home import _utc
 from savdex.web.news import day_month_year
 from savdex.web.phpquery import laravel_input, php_int, text
-from savdex.web.request import context
 from savdex.web.resumes import SERVICE_SECTIONS, section_tree
 from savdex.web.seo import Seo, _limit
 from savdex.web.shared import Context, initials
+from savdex.web.throttle import throttled
 
 PER_PAGE = 20
 
@@ -179,12 +179,12 @@ def _viewer(ctx: Context) -> dict[str, bool]:
 
 
 def index(request: HttpRequest) -> HttpResponse:
+    """/it-services: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, _index, "it-services")
+
+
+def _index(ctx: Context) -> HttpResponse:
     """ItTaskController::index."""
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
-
     query = laravel_input(ctx.query)
 
     def string(key: str) -> str:
@@ -355,15 +355,15 @@ def paragraphs(text_: str | None) -> list[str]:
 
 
 def show(request: HttpRequest, slug: str) -> HttpResponse:
+    """/it-services/<адрес>: 120 запросов в минуту, счётчик раздела свой."""
+    return throttled(request, 120, lambda ctx: _show(ctx, slug), "it-services")
+
+
+def _show(ctx: Context, slug: str) -> HttpResponse:
     """ItTaskController::show; просмотр не заказчика — +1 к счётчику."""
     from savdex.web.resumes import count_view
     from savdex.web.tenders import _admin
     from savdex.web.views import not_found
-
-    ctx = context(request)
-
-    if isinstance(ctx, HttpResponse):
-        return ctx
 
     found = _rows(f"{_SELECT} where t.slug = %s limit 1", [slug])
 

@@ -272,3 +272,68 @@ def test_файл_завершённой_задачи(сайт):
         assert _запрос(сайт, f"/it-services/files/{номер}", False) == ЗАДАЧИ["ТЗ проекта.pdf"]
     finally:
         sql("update it_tasks set status = 'active' where slug = 'task-ТЗ проекта.pdf'")
+
+
+def test_отклонённый_материал_только_своим(сайт):
+    """Модератор отклонил каталог: с визитки он пропал, файл чужим не отдаётся."""
+    номер = _документ("Каталог «Цемент» 2027")
+    на_визитке = "Каталог «Цемент» 2027"
+    assert на_визитке in открыть(сайт, "/company/other")["body"]
+    sql("update company_documents set moderation_status = 'rejected' where id = %s", [номер])
+
+    try:
+        assert _запрос(сайт, f"/files/{номер}", True) == _нет()
+        assert _запрос(сайт, f"/files/{номер}", False) == _нет()
+        assert на_визитке not in открыть(сайт, "/company/other")["body"]
+        sql("update company_documents set company_id = %s where id = %s", [_id("mine"), номер])
+        assert _запрос(сайт, f"/files/{номер}", False)["status"] == 200
+    finally:
+        sql(
+            "update company_documents set moderation_status = 'approved', company_id = %s "
+            "where id = %s",
+            [_id("other"), номер],
+        )
+
+
+def test_управляющие_знаки_в_названии(сайт):
+    """Перевод строки в названии — не ошибка 500 и не лишний заголовок."""
+    [(номер,)] = sql(
+        "insert into company_documents (company_id, type, title, file_path, file_size, is_public, "
+        "moderation_status, created_at, updated_at) values "
+        "(%s, 'other', %s, 'docs/a.pdf', 10, true, 'approved', now(), now()) returning id",
+        [_id("other"), "Price\r\nX-A: 1\t\u202efdp.exe"],
+    )
+
+    try:
+        итог = _запрос(сайт, f"/files/{номер}", True)
+    finally:
+        sql("delete from company_documents where id = %s", [номер])
+
+    assert итог["status"] == 200
+    assert итог["disposition"] == 'attachment; filename="Price X-A: 1 fdp.exe.pdf"'
+
+
+def test_файл_отдаётся_потоком(tmp_path):
+    """Большой файл не читается в память целиком."""
+    import tracemalloc
+
+    from savdex.web.downloads import _file_response
+
+    файл = tmp_path / "big.pdf"
+
+    with файл.open("wb") as out:
+        out.write(PDF)
+        out.seek(20 * 1024 * 1024)
+        out.write(b"0")
+
+    tracemalloc.start()
+
+    try:
+        ответ = _file_response(файл, "attachment", "big.pdf")
+        размер = sum(len(часть) for часть in ответ)
+        пик = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert размер == int(ответ["Content-Length"]) == 20 * 1024 * 1024 + 1
+    assert пик < 5 * 1024 * 1024
