@@ -244,6 +244,10 @@ GitHub (Settings → Environments), а не в общих секретах ре�
 | `STAGING_SSH_KEY` | `staging` | тестовый сервер | staging.yml, preview.yml |
 | `DEPLOY_SSH_KEY` | `production` | три боевые машины (и SSH Render) | prod.yml |
 
+Остальные боевые секреты (хранилище, пароль копий, сигналы, мониторинг) —
+тоже только в окружении `production`. В Settings → Secrets and variables →
+Actions → Repository secrets боевого быть не должно.
+
 Окружение `staging`: Deployment branches and tags → **Selected branches**
 → `main`; **Required reviewers — не включать**, иначе выкладка после
 слияния будет ждать человека. Ограничение смотрит на ветку, с которой
@@ -255,8 +259,8 @@ GitHub (Settings → Environments), а не в общих секретах ре�
 1. Сделать пару `savdex-staging` (шаг 1 выше).
 2. Открытую часть дописать на тестовом, ничего не удаляя:
    `cat savdex-staging.pub | ssh -i savdex-deploy deploy@АДРЕС 'cat >>
-   ~/.ssh/authorized_keys'` (одной строкой) и так же — пользователю, под которым готовили машину (`root` или
-   `ubuntu`). Проверить: `ssh -i savdex-staging -o IdentitiesOnly=yes
+   ~/.ssh/authorized_keys'` (одной строкой) и так же — пользователю, под
+   которым готовили машину (`root` или `ubuntu`). Проверить: `ssh -i savdex-staging -o IdentitiesOnly=yes
    deploy@АДРЕС true`.
 3. GitHub → Settings → Environments → `staging`: ограничить ветку, как
    выше, и завести секрет `STAGING_SSH_KEY` — файл `savdex-staging`
@@ -264,7 +268,7 @@ GitHub (Settings → Environments), а не в общих секретах ре�
 4. Actions → staging → Run workflow с `main`. Предупреждения «Тестовый ещё
    на общем ключе» больше нет — перешли.
 
-**Затем сменить ключ боевых машин:** прежний открывал и тестовый.
+**Затем сменить ключ боевых машин:**
 
 1. Новая пара: `ssh-keygen -t ed25519 -C savdex-prod -f savdex-prod`.
 2. Открытую часть дописать пользователям `deploy` и `root` на `savdex-web`,
