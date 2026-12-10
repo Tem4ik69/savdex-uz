@@ -1,0 +1,6 @@
+{% extends "admin/change_list.html" %}
+{# Раздел «Пункт выдачи» (savdex/market/warehouse_admin.py): сотруднику пункта — где работать #}
+{% block content %}
+  {% if screen_hint %}<div class="help">{{ screen_hint }} <a href="{{ screen_url }}">{{ screen_url }}</a></div>{% endif %}
+  {{ block.super }}
+{% endblock %}
