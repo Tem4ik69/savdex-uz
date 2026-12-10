@@ -7,7 +7,8 @@ Filament (удаление в два шага — tests/test_users_admin.py).
 - роль и личные права правит только тот, у кого roles.edit;
 - «Подтвердить почту»: событие компании и уведомление человеку;
 - «Выдать пароль»: смена при входе обязательна; «Заблокировать» — не себя;
-- чужую учётку сотрудника (почта, пароль, статус) — только с roles.edit;
+- чужую учётку сотрудника (почта, телефон, пароль, статус) — только с
+  roles.edit; новый номер телефона — неподтверждённый;
 - выгрузка — право users.export.
 
 Нужен PostgreSQL (SAVDEX_PARITY_PG_URL); общая часть — в pg_admin.py.
@@ -275,7 +276,7 @@ def test_учётку_сотрудника_бережёт_roles_edit(люди):
             "post",
             f"{LIST}{суперадмин}/change/",
             {
-                **_форма(email="evil@example.com", status="blocked"),
+                **_форма(email="evil@example.com", status="blocked", phone="+998901112233"),
                 "name": "Сотрудник superadmin",
             },
         ),
@@ -288,7 +289,8 @@ def test_учётку_сотрудника_бережёт_roles_edit(люди):
         (hash_before, "superadmin@savdex.uz", "active")
     ]
     assert "Выдать пароль" not in страница["body"]
-    assert 'name="email"' not in страница["body"]
+    assert 'name="email"' not in страница["body"] and 'name="phone"' not in страница["body"]
+    assert sql("select phone from users where id = %s", [суперадмин]) == [(None,)]
 
     # Суперадмину (roles.edit) можно — отдельному сотруднику: выданный
     # пароль требует смены при входе, а люди модуля нужны дальше
@@ -297,6 +299,29 @@ def test_учётку_сотрудника_бережёт_roles_edit(люди):
     assert свой["status"] == 200
     assert sql("select must_change_password from users where id = %s", [модератор]) == [(True,)]
     sql("delete from users where id = %s", [модератор])
+
+
+@pytest.mark.parametrize(
+    ("номер", "подтверждён"),
+    [
+        ("+998901112299", False),
+        ("", False),
+        # Тот же номер, записанный иначе, — не смена
+        ("+998 90 111-22-33", True),
+    ],
+)
+def test_смена_телефона_снимает_подтверждение(люди, номер, подтверждён):
+    """Подтверждён был прежний номер — новый подтверждает сам человек."""
+    pk = _клиент(phone="+998901112233", phone_verified_at="2026-01-01")
+    форма = _форма(email="client@example.com", phone=номер)
+    форма.pop("password")
+
+    _, ответ = django(люди["admin"], ("post", f"{LIST}{pk}/change/", форма))
+
+    assert ответ["status"] == 302, ответ["body"][:2000]
+    assert sql(
+        "select coalesce(phone, ''), phone_verified_at is not null from users where id = %s", [pk]
+    ) == [(номер, подтверждён)]
 
 
 def test_поддержка_смотрит_выгрузка_по_праву(люди):

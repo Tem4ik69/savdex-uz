@@ -167,10 +167,9 @@ class UserAdmin(SavdexModelAdmin):
 
     def _staff_guarded(self, request: HttpRequest, user: Any) -> bool:  # noqa: ANN401
         """
-        Чужая учётка сотрудника без права roles.edit: почту, пароль и статус
-        не трогать. Иначе администратор выдал бы суперадмину новый пароль
-        (или сменил почту и сбросил его письмом) и вошёл бы под ним — та же
-        граница, что у роли и личных прав. У Filament её не было.
+        Чужая учётка сотрудника без права roles.edit: почту, телефон, пароль
+        и статус не трогать — всё это открывает вход под ним. Та же граница,
+        что у роли и личных прав. У Filament её не было.
         """
         return (
             isinstance(user, User)
@@ -187,11 +186,7 @@ class UserAdmin(SavdexModelAdmin):
         sets: list[Any] = [
             (
                 "Человек",
-                {
-                    "fields": ("name", "phone", "locale")
-                    if guarded
-                    else ("name", "email", "phone", "locale")
-                },
+                {"fields": ("name", "locale") if guarded else ("name", "email", "phone", "locale")},
             ),
             ("Компания", {"fields": ("company_id", "company_role")}),
         ]

@@ -5,11 +5,11 @@
 
 - Мегаадмина в панели не назначить и не снять никому, даже другому
   мегаадмину: только на сервере, командой `manage.py admin --role
-  megaadmin`. Его учётку (почту, пароль, статус, доступ) в панели меняет
-  только он сам.
+  megaadmin`. Его учётку (почту, телефон, пароль, статус, доступ) в панели
+  меняет только он сам.
 - Суперадмина назначает и снимает только мегаадмин. Суперадмин не
   снижает другого суперадмина и не трогает его учётку: блокировка, новый
-  пароль или почта — тот же захват.
+  пароль, почта или телефон — тот же захват.
 - Панель не остаётся без суперадмина: последнего действующего (или
   мегаадмина) не снять и не заблокировать.
 
@@ -30,7 +30,7 @@ from savdex.accounts.models import User
 _RANK = {access.MEGAADMIN: 2, access.SUPERADMIN: 1}
 
 #: Учётка суперадмина: это меняет только тот, кто выше (или он сам)
-_ACCOUNT = frozenset({"email", "password", "status", "admin_permissions"})
+_ACCOUNT = frozenset({"email", "phone", "password", "status", "admin_permissions"})
 
 MEGA_ONLY_CLI = "Мегаадмина назначают и снимают только на сервере командой manage.py admin."
 SUPER_BY_MEGA = "Назначать и снимать суперадминов может только мегаадмин."
@@ -43,7 +43,10 @@ LAST_ONE = (
 
 
 def _norm(key: str, value: Any) -> Any:  # noqa: ANN401
-    """Пустые личные права — пустые, как бы их ни записали (None, {}, списки)."""
+    """Пустое — пустое, как бы его ни записали: права (None, {}, списки), телефон."""
+    if key == "phone":
+        return value or None
+
     if key != "admin_permissions":
         return value
 
@@ -75,8 +78,8 @@ def refusal(actor: access.Admin, user: User, values: Mapping[str, Any]) -> str |
     Почему actor не может записать values в учётку user — или None.
 
     values — столбцы users, как их пишет editing.write (is_admin,
-    admin_role, status, email, admin_permissions); "password" — выдача
-    пароля, "deleted" — отключение аккаунта.
+    admin_role, status, email, phone, admin_permissions); "password" —
+    выдача пароля, "deleted" — отключение аккаунта.
     """
     new = user.pk is None
     before = 0 if new else rank(user.is_admin, user.admin_role)

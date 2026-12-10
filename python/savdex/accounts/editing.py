@@ -7,8 +7,10 @@
   в админку, роль и личные права — только с правом roles.edit (иначе
   граница между администратором и суперадмином существует до первой
   попытки её обойти); статус. У чужой учётки сотрудника без roles.edit
-  почта, пароль и статус не правятся — иначе администратор вошёл бы под
-  суперадмином, выдав ему пароль.
+  почта, телефон, пароль и статус не правятся — иначе администратор вошёл
+  бы под суперадмином, выдав ему пароль.
+- Новый номер телефона — неподтверждённый, как и в кабинете: подтверждает
+  его сам человек кодом из SMS.
 - Новый пользователь: пароль генерируется (администратор придумал бы
   слабый и одинаковый для всех), показывается один раз, смена при первом
   входе — по умолчанию.
@@ -24,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, ClassVar
 
 from django import forms
@@ -251,8 +254,17 @@ def write(user: User, values: dict[str, Any], *, password: str | None = None) ->
     blocking = (
         user.pk is not None
         and values.get("status") == "blocked"
-        and _stored_status(int(user.pk)) != "blocked"
+        and _stored(int(user.pk)).get("status") != "blocked"
     )
+
+    # Подтверждён был прежний номер, а не новый
+    if (
+        user.pk is not None
+        and "phone" in values
+        and _number(values["phone"]) != _number(_stored(int(user.pk)).get("phone"))
+    ):
+        values = {**values, "phone_verified_at": None}
+
     written = {
         column: json.dumps(value, ensure_ascii=False)
         if column == "admin_permissions" and value is not None
@@ -293,13 +305,18 @@ def write(user: User, values: dict[str, Any], *, password: str | None = None) ->
         end_everywhere(int(user.pk))
 
 
-def _stored_status(user_id: int) -> str | None:
-    """Статус учётки в базе — до записи."""
+def _stored(user_id: int) -> dict[str, Any]:
+    """Учётка в базе — до записи."""
     with connection.cursor() as cursor:
-        cursor.execute("select status from users where id = %s", [user_id])
+        cursor.execute("select status, phone from users where id = %s", [user_id])
         row = cursor.fetchone()
 
-    return None if row is None else str(row[0])
+    return {} if row is None else dict(zip(("status", "phone"), row, strict=True))
+
+
+def _number(raw: object) -> str:
+    """Номер без пробелов и скобок: другая запись того же номера — не смена."""
+    return re.sub(r"[^\d+]", "", str(raw or ""))
 
 
 def end_everywhere(user_id: int) -> None:
