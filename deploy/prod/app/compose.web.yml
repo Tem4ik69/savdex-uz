@@ -8,7 +8,7 @@
 
 services:
   caddy:
-    image: caddy:2
+    image: caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
     ports:
       - "80:80"

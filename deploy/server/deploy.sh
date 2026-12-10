@@ -101,7 +101,7 @@ if [ "${1:-}" = "--password-stdin" ]; then
     # Остальным командам ввод не нужен — и случайно не достанется
     exec </dev/null
     if [ -n "$password" ]; then
-        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2 caddy hash-password)
+        hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41 caddy hash-password)
         printf 'basic_auth {\n\t%s %s\n}\n' "$AUTH_USER" "$hash" > "$ENV_DIR/auth.caddy"
     fi
     unset password

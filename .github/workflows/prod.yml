@@ -129,7 +129,7 @@ jobs:
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Основная ветка целиком: кандидат и прошлый релиз — её коммиты
           fetch-depth: 0
@@ -266,7 +266,7 @@ jobs:
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Коммит релиза — кандидат с тестового (или «ref»), его выбрал plan
           ref: ${{ needs.plan.outputs.sha }}
@@ -521,14 +521,15 @@ jobs:
             *\?*) url="$url&sslmode=require" ;;
             *) url="$url?sslmode=require" ;;
           esac
-          pg=$(grep -oE 'image: postgres:[0-9]+' deploy/prod/db/compose.yml | grep -oE '[0-9]+$')
-          major=$(docker run --rm -e URL="$url" "postgres:$pg" sh -c 'psql -Atq "$URL" -c "show server_version_num"' | cut -c1-2)
+          image=$(sed -nE 's/^ *image: (postgres:[^ ]+)$/\1/p' deploy/prod/db/compose.yml)
+          pg=$(sed -E 's/^postgres:([0-9]+).*/\1/' <<< "$image")
+          major=$(docker run --rm -e URL="$url" "$image" sh -c 'psql -Atq "$URL" -c "show server_version_num"' | cut -c1-2)
           echo "Render: PostgreSQL $major, новая база: $pg"
           if [ "$major" != "$pg" ]; then
             echo "::error::Версии PostgreSQL расходятся — поднимите её в deploy/prod/db/compose.yml."
             exit 1
           fi
-          docker run --rm -e URL="$url" -v "$RUNNER_TEMP:/out" "postgres:$pg" \
+          docker run --rm -e URL="$url" -v "$RUNNER_TEMP:/out" "$image" \
             sh -c 'pg_dump --format=custom --compress=9 --file=/out/prod.dump "$URL"'
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/prod.dump"
           echo "Копия базы: $(( $(stat -c %s "$RUNNER_TEMP/prod.dump") / 1024 )) КБ"
@@ -544,7 +545,7 @@ jobs:
           echo "Копия файлов: $(tar -tzf "$RUNNER_TEMP/files.tgz" | grep -vc '/$') файлов, $(( $(stat -c %s "$RUNNER_TEMP/files.tgz") / 1048576 )) МБ"
           ssh db 'cat > /opt/savdex/restore/files.tgz' < "$RUNNER_TEMP/files.tgz"
           rm -f "$RUNNER_TEMP/files.tgz"
-          ssh db 'SAVDEX_DATA_DIR=/srv/savdex SAVDEX_TOOL_IMAGE=postgres:18 \
+          ssh db 'SAVDEX_DATA_DIR=/srv/savdex SAVDEX_TOOL_IMAGE=postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
             bash /opt/savdex/src/deploy/server/load-files.sh /opt/savdex/restore/files.tgz'
 
       - name: Копия базы перед релизом

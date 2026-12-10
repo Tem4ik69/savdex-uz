@@ -250,7 +250,7 @@ if [ "$reset" = 1 ] || [ ! -f "$P/branch" ] || [ "$branch" != "$(cat "$P/branch"
     compose "$tag" down --remove-orphans
     # Файлы базы и загрузок принадлежат пользователям контейнеров —
     # стирает тоже контейнер
-    docker run --rm -v "$P/pg:/w/pg" -v "$P/data:/w/data" postgres:18 \
+    docker run --rm -v "$P/pg:/w/pg" -v "$P/data:/w/data" postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
         find /w/pg /w/data -mindepth 1 -delete
 fi
 
