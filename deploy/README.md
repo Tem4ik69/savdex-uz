@@ -276,9 +276,14 @@ Actions → Repository secrets боевого быть не должно.
    `ssh -J deploy@АДРЕС …`); пока нужен SSH Render — и туда. Проверить вход
    новым ключом на каждую.
 3. Окружение `production` → секрет `DEPLOY_SSH_KEY` — новый закрытый ключ.
-4. Релиз (Actions → prod): прошёл — новый ключ работает.
+   Там же завести `MARKET_HC_PING_PAYMENTS`, если он лежит в общих
+   секретах: GitHub значение не показывает, взять его в Healthchecks.io
+   (Ping URL проверки `savdex-market-reconcile`, docs/monitoring.md).
+4. Релиз (Actions → prod): прошёл — новый ключ работает. Сигнал сверки
+   оплат — в Healthchecks.io после ближайшей ночи.
 5. Settings → Secrets and variables → Actions → Repository secrets →
-   удалить `DEPLOY_SSH_KEY`. Не раньше, чем тестовый перешёл на свой.
+   удалить `DEPLOY_SSH_KEY` (не раньше, чем тестовый перешёл на свой) и
+   `MARKET_HC_PING_PAYMENTS`.
 6. Убрать строку прежнего ключа из `~/.ssh/authorized_keys` пользователей
    `deploy` и `root` (`ubuntu`) на всех четырёх машинах. На `savdex-web`
    не трогать строку с `command="docker load"` — это ключ машины админки.
@@ -408,9 +413,10 @@ staging, раздел «Выкладка» тестового). Не конец 
 3. Машина админки: [server/prod-build.sh](server/prod-build.sh) —
    **образ** собирается из коммита релиза, каждый раз: образ с тестового
    не переносится, а лежащий на машине под тем же именем — заменяется.
-   Состав тот же, что проверен на тестовом: коммит один, версии пакетов и
-   базовых образов закреплены. Первая сборка — несколько минут, повторная
-   — из кэша.
+   Коммит тот же, что проверен на тестовом; базовые образы закреплены по
+   digest, пакеты Python и npm — файлами блокировки. Системные пакеты
+   (apt) не закреплены: берутся на день сборки и могут оказаться новее,
+   чем на тестовом. Первая сборка — несколько минут, повторная — из кэша.
 4. Оттуда же образ уходит на машину сайта по частной сети (ключ админки
    там может только `docker load`).
 5. Машина админки: разовый `migrate` (схема, справочники), затем
@@ -491,9 +497,11 @@ Telegram ([docs/monitoring.md](../docs/monitoring.md)).
    - `PROD_DOMAIN` — `new.savdex.uz` на время репетиции.
 
    Секреты — в Environments → `production`: `DEPLOY_SSH_KEY` (ключ боевых
-   машин, «Ключи SSH»), `STAGING_PASSWORD`,
-   `BACKUP_DATABASE_URL`, `BACKUP_PASSPHRASE`, `S3_ACCESS_KEY`,
-   `S3_SECRET_KEY`; переменные `S3_ENDPOINT`, `RENDER_SSH`.
+   машин, «Ключи SSH»), `BACKUP_DATABASE_URL`, `BACKUP_PASSPHRASE`,
+   `S3_ACCESS_KEY`, `S3_SECRET_KEY`; переменные `S3_ENDPOINT`, `RENDER_SSH`.
+   `STAGING_PASSWORD` — только на время репетиции: пока `PROD_DOMAIN` —
+   не `savdex.uz`, prod.yml закрывает им сайт; релизу на `savdex.uz` он
+   не нужен.
 5. **Actions → prod → Run workflow** с галочками «bootstrap»,
    «настройки с Render», «копия с Render» и словом «да». В сводке
    запуска (Summary) — ключи машин: сохранить переменной
