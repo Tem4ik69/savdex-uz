@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from savdex.web.chat_actions import mask_contacts
+from savdex.contact_mask import mask_contacts
 
 from .factories import компания, объявление, отзыв
 from .pg_admin import PYTHON, ОКРУЖЕНИЕ, sql, нужна_база, свежая_база

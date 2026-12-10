@@ -24,13 +24,13 @@ from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
 
 from savdex import audit
+from savdex.contact_mask import mask_fields
 from savdex.guards import allowed_writes
 from savdex.tenders.slug import slugify
 from savdex.web import analytics, eloquent, ui
 from savdex.web import tin as tin_rules
 from savdex.web.actions import form
 from savdex.web.cabinet import SERVICE_TYPES, _rows, company_of
-from savdex.web.chat_actions import mask_fields
 from savdex.web.city_choice import city_in_country, resolve_other
 from savdex.web.companies import has_domain
 from savdex.web.forms import action, back, flash, input_of, invalid, redirect

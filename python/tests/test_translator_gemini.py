@@ -5,12 +5,14 @@ Gemini, при сбое, лимите или подозрительном отв
 Обе службы — заглушки (HTTP-серверы): Gemini отвечает
 «gemini-<язык>:<текст>», Google — «google-<язык>:<текст>». Слово в
 тексте выбирает поведение Gemini: LIMIT — 429, BROKEN — 500, LONG —
-ответ в разы длиннее текста, CUT — оборванный ответ (MAX_TOKENS).
+ответ в разы длиннее текста, CUT — оборванный ответ (MAX_TOKENS),
+DROP — без меток контактов, LOSE — без меток у обеих служб.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +25,10 @@ from savdex import translator
 
 #: Что получила заглушка Gemini: путь, ключ, тело запроса
 ЗАПРОСЫ: list[dict[str, Any]] = []
+
+
+#: Какие тексты получила заглушка Google
+ЗАПРОСЫ_GOOGLE: list[str] = []
 
 
 class _Gemini(BaseHTTPRequestHandler):
@@ -40,6 +46,10 @@ class _Gemini(BaseHTTPRequestHandler):
             return
 
         answer = "x" * 10_000 if "LONG" in text else f"gemini-{code}:{text}"
+
+        if "DROP" in text or "LOSE" in text:
+            answer = re.sub(r"\[\[\d+\]\]", "", answer)
+
         reply = {
             "candidates": [
                 {
@@ -66,7 +76,13 @@ class _Google(_Gemini):
         query = parse_qs(urlparse(self.path).query)
         length = int(self.headers.get("Content-Length") or 0)
         text = parse_qs(self.rfile.read(length).decode()).get("q", [""])[0]
-        self._json([[[f"google-{query['tl'][0]}:{text}", text]]])
+        ЗАПРОСЫ_GOOGLE.append(text)
+        answer = f"google-{query['tl'][0]}:{text}"
+
+        if "LOSE" in text:
+            answer = re.sub(r"\[\[\d+\]\]", "", answer)
+
+        self._json([[[answer, text]]])
 
 
 def _сервер(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
@@ -92,6 +108,7 @@ def google() -> Iterator[str]:
 @pytest.fixture
 def окружение(monkeypatch, gemini, google):
     ЗАПРОСЫ.clear()
+    ЗАПРОСЫ_GOOGLE.clear()
     monkeypatch.setattr(translator, "_gemini_paused_until", 0.0)
     monkeypatch.setenv("MACHINE_TRANSLATION_ENABLED", "true")
     monkeypatch.setenv("SAVDEX_TRANSLATE_URL", google)
@@ -160,3 +177,43 @@ def test_длинный_текст_кусками(окружение):
 
     assert len(ЗАПРОСЫ) == len(translator.chunks(text)) > 1
     assert результат is not None and результат.startswith("gemini-en:")
+
+
+#: Текст с контактами всех видов — и чего из него не должно уйти наружу
+С_КОНТАКТАМИ = (
+    "Цемент {слово} [[7]]: +998 90 123-45-67, sales@cement.uz, "
+    "https://shop.uz/?to=ivan@mail.uz, t.me/cement_uz, telegram ivan_petrov, @cement_shop"
+)
+ЛИЧНОЕ = ("123-45-67", "sales", "cement", "ivan", "shop.uz")
+
+
+def _ушло() -> list[str]:
+    return [з["body"]["contents"][0]["parts"][0]["text"] for з in ЗАПРОСЫ] + ЗАПРОСЫ_GOOGLE
+
+
+def test_контакты_наружу_не_уходят(окружение):
+    """Вместо контактов — метки; в готовом переводе контакты на своих местах."""
+    текст = С_КОНТАКТАМИ.format(слово="М400")
+
+    assert translator.Translator().translate(текст, "en") == f"gemini-en:{текст}"
+    окружение.delenv("GEMINI_API_KEY")
+    assert translator.Translator().translate(текст, "en") == f"google-en:{текст}"
+
+    assert len(_ушло()) == 2
+
+    for отправлено in _ушло():
+        assert "Цемент М400" in отправлено
+        assert not [часть for часть in ЛИЧНОЕ if часть in отправлено]
+
+
+def test_потерянная_метка(окружение):
+    """Gemini потерял метку — переводит Google; потеряли оба — перевода нет."""
+    текст = С_КОНТАКТАМИ.format(слово="DROP")
+    assert translator.Translator().translate(текст, "en") == f"google-en:{текст}"
+
+    assert translator.Translator().translate(С_КОНТАКТАМИ.format(слово="LOSE"), "en") is None
+
+
+def test_один_контакт_не_отправляется(окружение):
+    assert translator.Translator().translate(" +998 90 123-45-67 ", "en") == "+998 90 123-45-67"
+    assert _ушло() == []

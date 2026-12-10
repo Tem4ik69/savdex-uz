@@ -2,7 +2,7 @@
 Разовая чистка контактов в старых текстах (Н21, решение директора 15.11).
 
 С Н21 телефон, почта, ссылка и ник в свободном тексте прячутся при записи
-(chat_actions.mask_contacts). Эта чистка доводит до того же вида то, что
+(contact_mask.mask_contacts). Эта чистка доводит до того же вида то, что
 записано раньше:
 
 - объявления: название, описание, условия доставки и оплаты, единица
@@ -30,8 +30,8 @@ from typing import Any
 
 from django.db import connection, transaction
 
+from savdex.contact_mask import mask_contacts
 from savdex.guards import allowed_writes
-from savdex.web.chat_actions import mask_contacts
 from savdex.web.company_contact_actions import website_ok
 from savdex.web.company_profile_actions import _search_text as company_search_text
 from savdex.web.listing_actions import _search_text as listing_search_text
