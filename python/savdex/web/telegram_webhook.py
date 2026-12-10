@@ -22,7 +22,7 @@ from django.http import HttpRequest, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from savdex import telegram_bot
-from savdex.web import messaging
+from savdex.web import later, messaging
 from savdex.web.forms import input_of
 from savdex.web.request import context
 
@@ -61,4 +61,4 @@ def webhook(request: HttpRequest, secret: str) -> HttpResponse:
     except Exception:
         log.exception("Сообщение боту не разобрано")
 
-    return _no_content()
+    return later.flush(request, _no_content())

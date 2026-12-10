@@ -53,6 +53,40 @@ const LOCALES = [
     ['tr', 'Türkçe'],
 ];
 
+/** Текущий пароль — перед сменой телефона и Telegram: ими возвращают доступ */
+function CurrentPassword({
+    id,
+    value,
+    error,
+    onChange,
+}: {
+    id: string;
+    value: string;
+    error?: string;
+    onChange: (value: string) => void;
+}) {
+    return (
+        <div className="field">
+            <label className="label" htmlFor={id}>
+                {t('cabinet.settings.current_password')}
+            </label>
+            <input
+                id={id}
+                className="input"
+                type="password"
+                autoComplete="current-password"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+            />
+            {error ? (
+                <p className="hint" style={{ color: 'var(--danger)' }}>{error}</p>
+            ) : (
+                <p className="hint">{t('cabinet.settings.password_hint')}</p>
+            )}
+        </div>
+    );
+}
+
 export default function Settings({
     profile,
     sms,
@@ -72,14 +106,20 @@ export default function Settings({
     const [confirmDelete, setConfirmDelete] = useState(false);
 
     const notify = useForm<{ notifications: Notification[] }>({ notifications });
-    const link = useForm({});
-    const unlink = useForm({});
-    const form = useForm({ name: profile.name, phone: profile.phone ?? '', locale: profile.locale });
+    const link = useForm({ current_password: '' });
+    const unlink = useForm({ current_password: '' });
+    const form = useForm({
+        name: profile.name,
+        phone: profile.phone ?? '',
+        locale: profile.locale,
+        current_password: '',
+    });
+    const phoneChanged = form.data.phone.trim() !== (profile.phone ?? '');
     const remove = useForm({ password: '' });
     const [changing, setChanging] = useState(false);
     const passwordForm = useForm({ current_password: '', password: '', password_confirmation: '' });
     const smsSend = useForm({});
-    const smsCheck = useForm({ sms_code: '' });
+    const smsCheck = useForm({ sms_code: '', current_password: '' });
     const pick = useForm<{ categories: number[] }>({ categories: chosen });
     const feedForm = useForm<{ on: boolean }>({ on: feed });
 
@@ -269,34 +309,46 @@ export default function Settings({
                                         {sms.sentTo ? t('cabinet.settings.phone_sms_resend') : t('cabinet.settings.phone_sms_send')}
                                     </button>
                                     {sms.sentTo && (
-                                        <div className="row" style={{ gap: 8 }}>
-                                            <input
-                                                className="input"
-                                                inputMode="numeric"
-                                                autoComplete="one-time-code"
-                                                maxLength={10}
-                                                aria-label={t('auth.reg_sms_code_label', { phone: sms.sentTo })}
-                                                placeholder={t('auth.reg_sms_code_label', { phone: sms.sentTo })}
-                                                value={smsCheck.data.sms_code}
-                                                onChange={(e) => {
-                                                    smsCheck.setData('sms_code', e.target.value.replace(/\D/g, ''));
-                                                    if (smsCheck.errors.sms_code) smsCheck.clearErrors('sms_code');
-                                                }}
+                                        <>
+                                            <CurrentPassword
+                                                id="s-sms-password"
+                                                value={smsCheck.data.current_password}
+                                                error={smsCheck.errors.current_password}
+                                                onChange={(value) => smsCheck.setData('current_password', value)}
                                             />
-                                            <button
-                                                type="button"
-                                                className="btn btn-primary btn-sm"
-                                                disabled={smsCheck.processing || smsCheck.data.sms_code.length < 4}
-                                                onClick={() =>
-                                                    smsCheck.post(routes.cabinetSettings + '/phone/confirm', {
-                                                        preserveScroll: true,
-                                                        onSuccess: () => smsCheck.reset(),
-                                                    })
-                                                }
-                                            >
-                                                {t('cabinet.settings.phone_sms_confirm')}
-                                            </button>
-                                        </div>
+                                            <div className="row" style={{ gap: 8 }}>
+                                                <input
+                                                    className="input"
+                                                    inputMode="numeric"
+                                                    autoComplete="one-time-code"
+                                                    maxLength={10}
+                                                    aria-label={t('auth.reg_sms_code_label', { phone: sms.sentTo })}
+                                                    placeholder={t('auth.reg_sms_code_label', { phone: sms.sentTo })}
+                                                    value={smsCheck.data.sms_code}
+                                                    onChange={(e) => {
+                                                        smsCheck.setData('sms_code', e.target.value.replace(/\D/g, ''));
+                                                        if (smsCheck.errors.sms_code) smsCheck.clearErrors('sms_code');
+                                                    }}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-primary btn-sm"
+                                                    disabled={
+                                                        smsCheck.processing ||
+                                                        smsCheck.data.sms_code.length < 4 ||
+                                                        smsCheck.data.current_password === ''
+                                                    }
+                                                    onClick={() =>
+                                                        smsCheck.post(routes.cabinetSettings + '/phone/confirm', {
+                                                            preserveScroll: true,
+                                                            onSuccess: () => smsCheck.reset(),
+                                                        })
+                                                    }
+                                                >
+                                                    {t('cabinet.settings.phone_sms_confirm')}
+                                                </button>
+                                            </div>
+                                        </>
                                     )}
                                     {smsCheck.errors.sms_code && (
                                         <p className="hint" style={{ color: 'var(--danger)' }}>{smsCheck.errors.sms_code}</p>
@@ -304,6 +356,15 @@ export default function Settings({
                                 </div>
                             )}
                         </div>
+
+                        {phoneChanged && (
+                            <CurrentPassword
+                                id="s-phone-password"
+                                value={form.data.current_password}
+                                error={form.errors.current_password}
+                                onChange={(value) => form.setData('current_password', value)}
+                            />
+                        )}
 
                         <div className="field">
                             <label className="label" htmlFor="s-locale">
@@ -335,7 +396,12 @@ export default function Settings({
                         <button
                             className="btn btn-primary mt-16"
                             disabled={form.processing}
-                            onClick={() => form.patch(routes.cabinetSettings + '/profile', { preserveScroll: true })}
+                            onClick={() =>
+                                form.patch(routes.cabinetSettings + '/profile', {
+                                    preserveScroll: true,
+                                    onSuccess: () => form.setData('current_password', ''),
+                                })
+                            }
                         >
                             {t('cabinet.settings.save')}
                         </button>
@@ -364,23 +430,41 @@ export default function Settings({
                                 )}
 
                                 {telegram.linked ? (
-                                    <div className="row-between" style={{ gap: 12 }}>
-                                        <span>
-                                            <span className="badge badge-supply">{t('cabinet.settings.telegram_linked')}</span>
-                                            {telegram.username && <b className="ml-8">@{telegram.username}</b>}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary"
-                                            onClick={() =>
-                                                unlink.delete(routes.cabinetSettings + '/telegram', { preserveScroll: true })
-                                            }
-                                        >
-                                            {t('cabinet.settings.telegram_disconnect')}
-                                        </button>
-                                    </div>
+                                    <>
+                                        <CurrentPassword
+                                            id="s-telegram-password"
+                                            value={unlink.data.current_password}
+                                            error={unlink.errors.current_password}
+                                            onChange={(value) => unlink.setData('current_password', value)}
+                                        />
+                                        <div className="row-between" style={{ gap: 12 }}>
+                                            <span>
+                                                <span className="badge badge-supply">{t('cabinet.settings.telegram_linked')}</span>
+                                                {telegram.username && <b className="ml-8">@{telegram.username}</b>}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary"
+                                                disabled={unlink.processing || unlink.data.current_password === ''}
+                                                onClick={() =>
+                                                    unlink.delete(routes.cabinetSettings + '/telegram', {
+                                                        preserveScroll: true,
+                                                        onSuccess: () => unlink.reset(),
+                                                    })
+                                                }
+                                            >
+                                                {t('cabinet.settings.telegram_disconnect')}
+                                            </button>
+                                        </div>
+                                    </>
                                 ) : (
                                     <>
+                                        <CurrentPassword
+                                            id="s-telegram-password"
+                                            value={link.data.current_password}
+                                            error={link.errors.current_password}
+                                            onChange={(value) => link.setData('current_password', value)}
+                                        />
                                         {/* Не ссылка на бот, а запрос к серверу:
                                             одноразовый токен привязки выдаётся
                                             в момент нажатия и живёт 15 минут */}
@@ -388,7 +472,7 @@ export default function Settings({
                                             type="button"
                                             className="btn btn-secondary btn-block"
                                             onClick={() => link.post(routes.cabinetSettings + '/telegram')}
-                                            disabled={link.processing}
+                                            disabled={link.processing || link.data.current_password === ''}
                                         >
                                             <Send aria-hidden className="size-4" />{' '}
                                             {t('cabinet.settings.telegram_connect')}

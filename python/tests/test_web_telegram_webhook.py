@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -245,6 +246,20 @@ def test_сам_открыл_бота(сайт, tmp_path, фирма):
     assert (чат_у(фирма["owner"]), чат_у(фирма["staff"])) == (None, None)
 
 
+def _письма_бота(бот: Бот) -> list[tuple[str, str]]:
+    """Письма хозяевам учёток: кому и что изменилось."""
+    from .test_web_register_actions import _письма, _разбор
+
+    # Письма в журнале идут подряд — каждое начинается заголовком multipart
+    журнал = re.split(r"^(?=Content-Type: multipart/)", бот.почта.read_text("utf-8"), flags=re.M)
+    письма = [_разбор(п) for часть in журнал for п in _письма(часть)]
+
+    return [
+        (п["to"], next(x for x in ("Привязан Telegram", "Telegram отвязан") if x in п["text"]))
+        for п in письма
+    ]
+
+
 def test_кнопка_кабинета(сайт, tmp_path, фирма):
     """Ссылка из кабинета — сразу привязка, без ИНН; в ответе ни имени, ни почты (Н38)."""
     бот = Бот(сайт, tmp_path, chat=777)
@@ -268,7 +283,7 @@ def test_кнопка_кабинета(сайт, tmp_path, фирма):
         [фирма["staff"]],
     ) == [("777", "dilnoza_tg", True)]
     assert чат_у(фирма["owner"]) is None
-    assert not бот.почта.exists()
+    assert _письма_бота(бот) == [(f"Dilnoza{фирма['n']}@mebel.uz", "Привязан Telegram")]
 
     # Дальше — меню
     [меню] = бот.написать("привет")
@@ -308,6 +323,12 @@ def test_чат_переходит_к_другому(сайт, tmp_path, фир�
     laravel_cache.put("telegram.link.tok456", фирма["staff"], 900)
     бот.написать("/start tok456")
     assert (чат_у(фирма["owner"]), чат_у(фирма["staff"])) == (None, "900")
+    # О смене узнают оба
+    assert _письма_бота(бот) == [
+        (f"owner{фирма['n']}@mebel.uz", "Привязан Telegram"),
+        (f"owner{фирма['n']}@mebel.uz", "Telegram отвязан"),
+        (f"Dilnoza{фирма['n']}@mebel.uz", "Привязан Telegram"),
+    ]
 
 
 def test_пауза_рассылки(сайт, tmp_path, фирма):
