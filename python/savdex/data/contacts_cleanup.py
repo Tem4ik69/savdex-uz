@@ -8,7 +8,7 @@
 - объявления: название, описание, условия доставки и оплаты, единица
   измерения и их переводы (title_i18n, description_i18n);
 - значения полей раздела со свободным вводом (строка, текст, число);
-- детали товара (spec_*) со свободным вводом;
+- детали товара (spec_*) со свободным вводом — только явные контакты;
 - компании: название, описание и своя категория;
 - ответы компаний на отзывы;
 - контакт «Сайт», который не адрес сайта (там прятали телефон или
@@ -32,7 +32,7 @@ from typing import Any
 
 from django.db import connection, transaction
 
-from savdex.contact_mask import mask_contacts
+from savdex.contact_mask import mask_contacts, mask_spec
 from savdex.guards import allowed_writes
 from savdex.web import specs
 from savdex.web.companies import website_ok
@@ -129,7 +129,7 @@ def _masked_json_raw(value: Any) -> Any:  # noqa: ANN401
 def _attributes(apply: bool) -> int:
     changed = 0
     sql = (
-        "select a.id, a.value from listing_attributes a "
+        "select a.id, a.key, a.value from listing_attributes a "
         "join listings l on l.id = a.listing_id "
         "left join category_fields f on f.category_id = l.category_id and f.key = a.key "
         "where (a.key = any(%s) or f.type not in ('select', 'boolean', 'image') "
@@ -140,7 +140,9 @@ def _attributes(apply: bool) -> int:
     for rows in _batches(sql, [list(specs.FREE_KEYS)]):
         with transaction.atomic():
             for row in rows:
-                masked = mask_contacts(row["value"])[:_ATTRIBUTE_LENGTH]
+                # У деталей товара правило уже: размеры и ГОСТы — не контакты
+                mask = mask_spec if row["key"] in specs.FREE_KEYS else mask_contacts
+                masked = mask(row["value"])[:_ATTRIBUTE_LENGTH]
 
                 if masked == row["value"]:
                     continue

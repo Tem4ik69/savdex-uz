@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from savdex.contact_mask import mask_contacts
+from savdex.contact_mask import mask_spec
 from savdex.web import ui
 
 PREFIX = "spec_"
@@ -279,13 +279,17 @@ def clean(key: str, value: Any) -> str | None:  # noqa: ANN401
         return text if re.fullmatch(r"\d{1,6}", text, re.ASCII) else None
 
     # Сначала теги, потом маска: контакты ищутся в тексте, который увидят
-    return mask_contacts(strip_tags(text))
+    return mask_spec(strip_tags(text))
 
 
 def _clean_measure(value: str, units: list[str]) -> str | None:
     found = re.fullmatch(r"(\d{1,8}(?:[.,]\d{1,3})?) ([a-z]+)", value, re.ASCII)
 
     if found is None or found.group(2) not in units:
+        return None
+
+    # Девять и больше цифр — не вес и не длина
+    if len(re.findall(r"\d", found.group(1))) >= 9:
         return None
 
     return found.group(1).replace(",", ".") + " " + found.group(2)
