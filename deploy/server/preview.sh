@@ -180,7 +180,6 @@ if [ ! -s "$ENV_DIR/app.env" ]; then
         echo "DJANGO_DATABASE_URL=postgresql://savdex_django:${DJANGO_DB_PASSWORD}@preview-db:5432/savdex"
         echo "CACHE_STORE=file"
         echo "LOG_CHANNEL=stderr"
-        echo "MAIL_MAILER=log"
         # Память общая с тестовым: без фоновых задач (расписание, перевод,
         # рассылки), два процесса Django
         echo "SAVDEX_BACKGROUND=0"
@@ -193,14 +192,20 @@ set_var "$ENV_DIR/app.env" DJANGO_ALLOWED_HOSTS "$DOMAIN,127.0.0.1,localhost"
 # X-Forwarded-For, который Caddy пишет сам (python/savdex/audit.py)
 set_var "$ENV_DIR/app.env" SAVDEX_CLIENT_IP_HEADERS ""
 
-# Почта и SMS — те же ключи, что у тестового, и только когда тестовый на
-# демо-данных (staging.yml переносит их туда только так): данные превью
-# тоже демо, письма и коды уходят лишь тем, кто проверяет
-if [ -f "$APP_HOME/demo-data" ] && [ -f "$APP_HOME/env/app.env" ]; then
+# Почта и SMS: по умолчанию наружу ничего не уходит — письма пишутся в
+# журнал приложения. Ключей тестового в превью нет, и оставшиеся от
+# прежних запусков убираются. Проверить настоящую отправку — отметка
+# $P/mail-keys, её ставят на машине руками (deploy/README.md), и только
+# когда тестовый на демо-данных
+sed -i -E '/^(MAIL|TELNYX)_[A-Z0-9_]+=/d' "$ENV_DIR/app.env"
+if [ -f "$P/mail-keys" ] && [ -f "$APP_HOME/demo-data" ] && [ -f "$APP_HOME/env/app.env" ]; then
+    echo "── Почта и SMS — с ключами тестового (отметка $P/mail-keys)"
     {
-        grep -E '^(MAIL|TELNYX)_[A-Z_]+=' "$APP_HOME/env/app.env" | grep -v '^MAIL_FROM_NAME=' || true
+        grep -E '^(MAIL|TELNYX)_[A-Z0-9_]+=' "$APP_HOME/env/app.env" | grep -v '^MAIL_FROM_NAME=' || true
         echo "MAIL_FROM_NAME='SAVDEX (превью)'"
     } | SAVDEX_ENV_FILE="$ENV_DIR/app.env" bash "$TOOLING/deploy/server/env-merge.sh" > /dev/null
+else
+    set_var "$ENV_DIR/app.env" MAIL_MAILER log
 fi
 
 # ── Прежнее превью — долой, пока собирается новое ──────────────────
