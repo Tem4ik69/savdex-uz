@@ -35,6 +35,7 @@ from savdex.web import (
     locales,
     mail,
     messaging,
+    password_check,
     password_rule,
     session,
     verification,
@@ -172,8 +173,8 @@ def change_password(request: HttpRequest) -> HttpResponse:
 
     user = _row(ctx.user["id"])
 
-    if not guard.check(_string(data["current_password"]), user["password"]):
-        return _with_errors(ctx, {"current_password": [ctx.t("messages.settings.password_wrong")]})
+    if wrong := password_check.problem(ctx, user, data["current_password"]):
+        return _with_errors(ctx, {"current_password": [wrong]})
 
     if guard.check(str(data["password"]), user["password"]):
         return _with_errors(ctx, {"password": [ctx.t("messages.auth.password_same")]})
@@ -958,7 +959,7 @@ def _string(value: Any) -> str:  # noqa: ANN401
 @form()
 def delete_account(request: HttpRequest) -> HttpResponse:
     """
-    SettingsController::destroy (auth): пароль ещё раз; у владельца
+    SettingsController::destroy (auth): пароль ещё раз (password_check); у владельца
     объявления компании — в архив; выход, мягкое удаление, сессия заново.
     Почта, подтверждённый телефон, ИНН и ПИНФЛ освобождаются: с ними можно
     зарегистрироваться заново (компания — если в ней больше никого).
@@ -978,8 +979,8 @@ def delete_account(request: HttpRequest) -> HttpResponse:
 
     user = _row(ctx.user["id"])
 
-    if not guard.check(_string(data["password"]), user["password"]):
-        return _with_errors(ctx, {"password": [ctx.t("messages.settings.password_wrong")]})
+    if wrong := password_check.problem(ctx, user, data["password"]):
+        return _with_errors(ctx, {"password": [wrong]})
 
     now = _stamp(eloquent.now())
 

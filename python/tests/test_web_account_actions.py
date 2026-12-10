@@ -296,6 +296,87 @@ def test_смена_пароля_в_кабинете(сайт, body, ошибк�
         assert итог["база"]["other_sessions"] == 1
 
 
+def _неверных_паролей(сколько: int) -> None:
+    from savdex.web import password_check
+
+    [(uid,)] = sql("select id from users where email = %s", [ПОЧТА])
+    laravel_cache.put(
+        f"password_check.{uid}", {"failures": сколько, "until": int(time.time()) + 600}, 600
+    )
+    assert password_check.MAX_FAILURES == 10
+
+
+@pytest.mark.parametrize("было", [9, 10])
+@pytest.mark.parametrize(
+    ("path", "поле", "body"),
+    [
+        ("/cabinet/settings/delete", "password", {"password": ПАРОЛЬ}),
+        (
+            "/cabinet/settings/password",
+            "current_password",
+            {"current_password": ПАРОЛЬ, "password": НОВЫЙ, "password_confirmation": НОВЫЙ},
+        ),
+    ],
+)
+def test_предел_неверных_паролей_в_кабинете(сайт, path, поле, body, было):
+    """Десять неверных за час — дальше и верный не принимается, для всех форм сразу."""
+    uid = пользователь(deleted_at=None)
+    прежний = _хеш(ПАРОЛЬ)
+    итог = форма(
+        сайт,
+        path,
+        lambda: (пользователь(password=прежний), _неверных_паролей(было)),
+        uid=uid,
+        body=body,
+    )
+    [(удалён, хеш)] = sql("select deleted_at is not null, password from users where id = %s", [uid])
+    sql("update users set deleted_at = null where id = %s", [uid])
+
+    if было < 10:
+        assert удалён or хеш != прежний
+        # Верный пароль — счёт заново
+        assert laravel_cache.get(f"password_check.{uid}", any_store=True) is None
+    else:
+        assert not удалён and хеш == прежний
+        assert ошибки(итог) == {
+            поле: ["Слишком много неверных попыток. Попробуйте снова через 10 мин."]
+        }
+
+
+def test_предел_неверных_паролей_при_параллельных_запросах(monkeypatch):
+    """Тридцать запросов разом — проверены только десять паролей."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from savdex.web import guard, password_check
+
+    проверено: list[str] = []
+
+    def долго(password: str, _hash: str) -> bool:
+        проверено.append(password)
+        time.sleep(0.05)
+
+        return False
+
+    monkeypatch.setattr(guard, "check", долго)
+    ctx = SimpleNamespace(t=lambda key, **_: key)
+    laravel_cache.forget_file("password_check.0")
+
+    try:
+        with ThreadPoolExecutor(30) as пул:
+            ответы = list(
+                пул.map(
+                    lambda n: password_check.problem(ctx, {"id": 0, "password": "x"}, str(n)),
+                    range(30),
+                )
+            )
+    finally:
+        laravel_cache.forget_file("password_check.0")
+
+    assert len(проверено) == 10
+    assert ответы.count("messages.auth.code_locked") == 20
+
+
 @pytest.mark.parametrize(("заголовки", "status"), [("inertia", 409), ("form", 302)])
 def test_смена_пароля_администратора(сайт, заголовки, status):
     """Администратору — в панель: Inertia уходит туда по 409."""
