@@ -17,8 +17,9 @@
 #
 # Образ savdex:<версия> уже должен быть на машине: его собирает
 # prod-build.sh на машине админки и присылает на машину сайта. Адрес
-# базы (db.env) и настройки с Render (app.env) кладёт в /opt/savdex/env
-# .github/workflows/prod.yml.
+# базы (/opt/savdex/env/db.env) кладёт .github/workflows/prod.yml, а
+# настройки приложения (app.env рядом) вписаны на самой машине
+# (env-merge.sh, deploy/README.md).
 set -euo pipefail
 
 TAG=${1:?версия образа}
@@ -59,7 +60,7 @@ fi
 
 for file in db.env app.env; do
     if [ ! -s "$ENV_DIR/$file" ]; then
-        echo "ОШИБКА: нет $ENV_DIR/$file — запустите prod.yml (адрес базы и галочка «настройки с Render»)." >&2
+        echo "ОШИБКА: нет $ENV_DIR/$file — db.env присылает релиз (prod.yml), app.env — настройки приложения — заполняется на машине (deploy/README.md, «Боевые машины»)." >&2
         exit 1
     fi
 done
@@ -130,12 +131,11 @@ fi
     # Адрес посетителя (savdex/audit.py) — из X-Forwarded-For. Присланный
     # посетителем Caddy отбрасывает и пишет свой, с его адресом; Apache в
     # контейнере дописывает справа того, от кого пришёл запрос, — сам Caddy.
-    # До Django доходит «посетитель, Caddy»: своих прокси справа — два. У
-    # Render цепочка другая и число другое: перекрывает и то, что приехало
-    # оттуда в app.env. Добавится прокси перед Caddy — поправить здесь
+    # До Django доходит «посетитель, Caddy»: своих прокси справа — два.
+    # Другое число, оставшееся в app.env, эта строка перекрывает. Добавится прокси перед Caddy — поправить здесь
     echo "SAVDEX_PROXY_HOPS=2"
-    # Заголовки края сети (CF-Connecting-IP) — у Render, где перед ним
-    # Cloudflare; здесь Cloudflare нет — не читать
+    # Заголовки края сети (CF-Connecting-IP) — не читать: Cloudflare
+    # перед сайтом нет
     echo "SAVDEX_CLIENT_IP_HEADERS="
     if [ "$ROLE" = web ]; then
         # Только посетители: фоновые задачи — на машине админки, адреса
@@ -150,10 +150,9 @@ fi
         echo "PYTHON_THREADS=2"
         echo "PYTHON_ADMIN_WORKERS=3"
         # Репетиция (адрес не savdex.uz): база — копия боевой, а ключи
-        # почты, Telegram и ящика поддержки — настоящие, с Render. Фоновые
-        # задачи разослали бы людям письма второй раз и забрали бы письма
-        # поддержки из настоящего ящика — поэтому до переезда они
-        # выключены: их делает Render
+        # почты, Telegram и ящика поддержки — настоящие. Фоновые задачи
+        # разослали бы людям письма второй раз и забрали бы письма
+        # поддержки из настоящего ящика — поэтому они выключены
         if [ "$SITE_DOMAIN" != savdex.uz ]; then
             echo "SAVDEX_BACKGROUND=0"
         fi
@@ -161,7 +160,7 @@ fi
 } > "$ENV_DIR/role.env"
 
 if [ "$ROLE" = admin ] && [ "$SITE_DOMAIN" != savdex.uz ]; then
-    echo "── Репетиция ($SITE_DOMAIN): фоновые задачи выключены — их делает Render"
+    echo "── Репетиция ($SITE_DOMAIN): фоновые задачи выключены"
 fi
 
 if [ "$ROLE" = web ]; then

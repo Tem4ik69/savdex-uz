@@ -3,7 +3,7 @@
 # (Apache и Django за ним).
 #
 # Docker на машине разработчика есть не всегда, а ошибка в Dockerfile
-# на Render означает несостоявшийся деплой. Поэтому образ собирается
+# обнаружилась бы только при выкладке на машину. Поэтому образ собирается
 # здесь, до слияния, и проверяется не «собралось», а «работает в том,
 # что уедет на сервер». С этапа 8 PHP в образе нет: всё — Django.
 #
@@ -109,10 +109,10 @@ jobs:
               grep -q "компаний 24" /tmp/demo.txt
             '
 
-      # Контейнер целиком, как его запускает Render: скрипт запуска,
+      # Контейнер целиком, как он работает на тестовом: скрипт запуска,
       # Apache, Django за ним и фоновые задачи. База уже подготовлена
       # шагом выше — скрипт запуска её только досеивает.
-      - name: Контейнер как на Render — Apache и Django
+      - name: Контейнер целиком — Apache и Django
         run: |
           docker run -d --name savdex --network host \
             -e PORT=18080 \
@@ -170,14 +170,13 @@ jobs:
           test "$(to http://127.0.0.1:18080/index.php/about)" = "301 http://127.0.0.1:18080/about"
           # Контакт для сообщений об уязвимостях (RFC 9116) — файл из public/
           curl -fsS http://127.0.0.1:18080/.well-known/security.txt | grep -q '^Contact: '
-          # За HTTPS (Caddy, Render) — сразу на https://, без шага через http://
+          # За HTTPS (Caddy) — сразу на https://, без шага через http://
           test "$(to -H 'X-Forwarded-Proto: https' http://127.0.0.1:18080/about/)" \
             = "301 https://127.0.0.1:18080/about"
           test "$(to -H 'X-Forwarded-Proto: https' http://127.0.0.1:18080/index.php/about)" \
             = "301 https://127.0.0.1:18080/about"
-          # Служебный адрес Render — на свой домен (CanonicalHost)
-          test "$(to -H 'Host: savdex-ci.onrender.com' http://127.0.0.1:18080/about)" \
-            = "301 http://127.0.0.1:18080/about"
+          # Чужой Host — 400: свои хосты берутся из APP_URL (ALLOWED_HOSTS)
+          test "$(code -H 'Host: savdex-ci.example' http://127.0.0.1:18080/about)" = 400
           # Страницы сайта: «Помощь», смена языка (?hl=)
           curl -fsS -o /tmp/help.html http://127.0.0.1:18080/help
           grep -q '"component":"DocPage"' /tmp/help.html

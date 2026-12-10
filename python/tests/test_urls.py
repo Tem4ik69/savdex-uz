@@ -28,7 +28,7 @@ def test_чужой_адрес_не_найден():
 @pytest.mark.parametrize(("header", "secure"), [("https", True), ("http", False), (None, False)])
 def test_https_узнаётся_за_прокси(header, secure):
     """
-    Render снимает HTTPS снаружи, до Django запрос доходит по HTTP.
+    HTTPS снимает Caddy, до Django запрос доходит по HTTP.
     Исходный протокол — в X-Forwarded-Proto; без этого Django считал бы
     каждый запрос небезопасным и строил ссылки на http://.
     """

@@ -8,7 +8,6 @@ storage/logs/*.log
 .env.backup
 .env.production
 Dockerfile
-render.yaml
 
 # Python: окружение собирается в образе заново по uv.lock,
 # локальное (с пакетами разработки и под другую систему) не нужно

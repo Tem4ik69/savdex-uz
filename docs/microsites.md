@@ -62,14 +62,16 @@ Business, Premium, VIP), в её цветах и шрифтах.
 Когда домен понадобится:
 
 1. Купить домен `savdex.site`.
-2. DNS: `*.savdex.site` и `savdex.site` направить CNAME/ALIAS на сервис
-   Render (адрес `savdex.onrender.com`).
-3. Render → сервис → Settings → Custom Domains: добавить
-   `*.savdex.site` и `savdex.site`. Для wildcard Render попросит
-   подтверждающие записи `_acme-challenge` — их добавить в DNS, сертификат
-   выпустится сам.
-4. Задать переменную окружения `MICROSITE_DOMAIN=savdex.site` и
-   перезапустить сервис.
+2. DNS: A-записи `*.savdex.site` и `savdex.site` — на публичный IP сети
+   `savdex-prod` (там же, где `savdex.uz`, [deploy/README.md](../deploy/README.md)).
+3. Caddy машины сайта — в `deploy/server/prod-app.sh` добавить эти адреса
+   в Caddyfile, с передачей сайту, как у `savdex.uz`. Сертификат на `*.`
+   Let's Encrypt выдаёт только с проверкой через DNS: для неё Caddy нужен
+   модуль провайдера DNS, в обычном образе его нет.
+4. Там же — переменная `MICROSITE_DOMAIN=savdex.site` и адреса
+   `.savdex.site` в `DJANGO_ALLOWED_HOSTS`: на машинах этот список задан
+   явно, и мини-сайты сами в него не попадают.
+5. Выложить релизом.
 
 Локально без переменной сайт открывается на `http://localhost:8000/s/acme`.
 Проверить поддомены: `MICROSITE_DOMAIN=site.localhost`, сайт — на
@@ -83,9 +85,10 @@ Business, Premium, VIP), в её цветах и шрифтах.
   нет компании, а `MessageThread` связывает две компании.
 - **Своя страница товара** на мини-сайте. Сейчас карточка товара ведёт
   на площадку.
-- **Свой домен компании** (`www.acme.uz`) — для VIP. Кастомных доменов на
-  один сервис у Render ограниченное число, поэтому для масштаба нужен
-  Cloudflare for SaaS (Custom Hostnames): он выпускает сертификат на каждый
+- **Свой домен компании** (`www.acme.uz`) — для VIP. Адреса сайта
+  перечислены в Caddyfile, который пишет выкладка, поэтому для масштаба
+  нужен способ добавлять домен без релиза. Например, Cloudflare for SaaS
+  (Custom Hostnames): он выпускает сертификат на каждый
   домен клиента, домен добавляется вызовом API из кабинета. В
   `company_sites` добавить `custom_domain` и `domain_verified_at`,
   в `RestrictSiteHost` и маршрутизации — поиск сайта по полному хосту.

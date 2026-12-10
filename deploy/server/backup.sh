@@ -22,8 +22,7 @@
 # ночь, файлы — каждый час, проверка восстановления — каждое утро. Ключи хранилища и пароль шифрования — в
 # /opt/savdex/env/backup.env (кладёт .github/workflows/prod.yml из
 # секретов GitHub): S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY,
-# BACKUP_PASSPHRASE — тот же пароль, что у ночных копий Render, без него
-# копию не открыть.
+# BACKUP_PASSPHRASE — пароль шифрования, без него копию не открыть.
 #
 # Сигналы в Healthchecks.io (docs/monitoring.md): ночная копия базы — на
 # HC_PING_DB, копия файлов — на HC_PING_FILES, проверка восстановления —

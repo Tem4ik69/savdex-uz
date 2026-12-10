@@ -26,7 +26,7 @@ services:
     env_file:
       # Адрес базы для роли Django — с машины базы (prod-db.sh → prod.yml)
       - ${SAVDEX_HOME:-/opt/savdex}/env/db.env
-      # Ключи, почта, оплата, Telegram — перенесены с Render (prod.yml)
+      # Ключи, почта, оплата, Telegram — вписываются на машине (env-merge.sh)
       - ${SAVDEX_HOME:-/opt/savdex}/env/app.env
       # Адреса сигналов Healthchecks приложения (MARKET_HC_PING_PAYMENTS —
       # ночная сверка оплат) — prod.yml из секретов; файл есть всегда,

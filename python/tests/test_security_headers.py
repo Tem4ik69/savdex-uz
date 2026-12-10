@@ -1,6 +1,6 @@
 """
 Защитные заголовки и HTTPS (savdex/settings.py, savdex/web/headers.py):
-http:// — на https://, кроме проверки здоровья Render; HSTS; страницы
+http:// — на https://, кроме проверки здоровья; HSTS; страницы
 площадки нельзя встроить в чужой сайт.
 """
 
@@ -24,7 +24,7 @@ def test_http_на_https():
 
 @override_settings(**БОЕВЫЕ)
 def test_проверка_здоровья_без_редиректа():
-    # Render ходит внутрь по HTTP: редирект он счёл бы падением службы
+    # Проверка контейнера ходит внутрь по HTTP: редирект — не ответ сайта
     assert Client().get("/up").status_code != 301
     assert Client().get("/py/up").status_code != 301
 
