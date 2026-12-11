@@ -82,9 +82,6 @@ SECTIONS: dict[str, str] = {
     "communications": "Коммуникации",
     "pipelines": "Этапы воронки",
     "prospects": "Потенциальные клиенты",
-    # Заявки на регистрацию в ILMORA (savdex/ilmora): ФИО, телефон, ПИНФЛ
-    # или ИНН — персональные данные, поэтому не всем ролям
-    "ilmora": "ILMORA — регистрации",
     # Маркетплейс (savdex/market): продавцы и товары — модерация; категории
     # и характеристики — справочник витрины. Денег здесь нет: касса
     # маркетплейса — отдельным разделом, когда появятся заказы
@@ -146,9 +143,6 @@ _MATRIX: dict[str, dict[str, str]] = {
         "support": "w",
         "content": "w", "catalogs": "w", "broadcasts": "r",
         "maintenance": "w",
-        # Заявки ILMORA — только смотреть (и выгрузить, ниже): заявка
-        # с формы не правится
-        "ilmora": "r",
         # Маркетплейс: проверка продавцов и товаров, дерево категорий
         "market": "m", "market_catalog": "w",
         # Заказы — смотреть; пункты выдачи — заводить и править
@@ -238,7 +232,6 @@ _EXTRAS: dict[str, tuple[str, ...]] = {
         "listings.export", "listings.import", "users.export",
         "tenders.export", "tenders.import",
         "reviews.import", "prospects.import",
-        "ilmora.export",
     ),
     # Залить файл потенциальных клиентов — отделу продаж
     "sales": ("prospects.import",),
