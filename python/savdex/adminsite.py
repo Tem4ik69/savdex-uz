@@ -177,7 +177,6 @@ ICONS = {
     "finance.WalletTransaction": "banknotes",
     "finance.PromoCode": "receipt-percent",
     "finance.Subscription": "arrow-path",
-    "ilmora.Registration": "user-plus",
     "market.Seller": "building-office-2",
     "market.Product": "tag",
     "market.Category": "squares-2x2",
@@ -399,8 +398,6 @@ MENU_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "crm.deal",
             "crm.prospect",
             "crm.prospectmailing",
-            # Заявки на регистрацию в ILMORA (savdex/ilmora)
-            "ilmora.registration",
             "crm.contact",
             "crm.task",
             "crm.communication",

@@ -246,7 +246,6 @@ INSTALLED_APPS = [
     "savdex.data.apps.DataConfig",
     "savdex.system.apps.SystemConfig",
     "savdex.finance.apps.FinanceConfig",
-    "savdex.ilmora.apps.IlmoraConfig",
     "savdex.market.apps.MarketConfig",
     "django.contrib.admin",
     "django.contrib.auth",

@@ -111,9 +111,6 @@ export const routes = {
     registerSms: '/register/sms',
     registerSmsConfirm: '/register/sms/confirm',
     registerDetails: '/register/details',
-    /** Регистрация в ILMORA через Savdex: заявка без аккаунта Savdex */
-    ilmoraRegister: '/register/ilmora-register',
-    ilmoraOffer: '/ilmora/offer',
     passwordRequest: '/forgot-password',
     passwordForced: '/password/change',
     verifyNotice: '/verify-email',
