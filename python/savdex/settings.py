@@ -216,6 +216,12 @@ if SAVDEX_ROLE == "admin":
             f"{_options.get('options', '')} -c statement_timeout={_timeout}".strip()
         )
 
+# Шлюз ИИ-помощника Лианы (savdex/liana, /py/liana/mcp): sha256 её ключа,
+# 64 знака hex. Пусто — шлюза нет (404). Работает только в процессе
+# админки (SAVDEX_ROLE=admin) — машина в частной сети, Caddy пускает к
+# нему только адреса Anthropic
+LIANA_MCP_KEY_SHA256 = os.environ.get("LIANA_MCP_KEY_SHA256", "").strip().lower()
+
 # Правило 4.2: схему базы меняет только Laravel
 DATABASE_ROUTERS = ["savdex.guards.LaravelOwnsSchema"]
 
