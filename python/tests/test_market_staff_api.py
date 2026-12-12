@@ -678,6 +678,11 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
     ответ, _ = запрос("point/code/send", {})
     assert ответ["status"] == 409 and "/cabinet/settings#telegram" in _json(ответ)["settings"]
 
+    # Код ни разу не запрашивали — «сначала запросите», а не «истёк»
+    ответ, _ = запрос("point/code/verify", {}, {"code": "123456"})
+    assert ответ["status"] == 422
+    assert _json(ответ)["errors"]["code"] == ["Сначала запросите код."]
+
     # Привязан — код уходит в бота; в сообщении только код
     sql("update users set telegram_chat_id = '555' where id = %s", [сотрудник])
     ответ, сессия = запрос("point/code/send", {})
@@ -718,6 +723,16 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
     ответ, после = запрос("point/code/verify", отправлен, {"code": код})
     assert _json(ответ)["errors"]["code"] == ["Код истёк — запросите новый."]
     assert "market_point_code_ok" not in после
+    # И дальше с этой сессией — «истёк», а не «не запрашивали»; отпечатка в ней уже нет
+    assert "hash" not in после["market_point_code"]
+    ответ, _ = запрос("point/code/verify", после, {"code": код})
+    assert _json(ответ)["errors"]["code"] == ["Код истёк — запросите новый."]
+
+    # Пять минут прошли — код истёк
+    старый = {**отправлен, "market_point_code": {**отправлен["market_point_code"], "sent": 1}}
+    ответ, после = запрос("point/code/verify", старый, {"code": код})
+    assert _json(ответ)["errors"]["code"] == ["Код истёк — запросите новый."]
+    assert после["market_point_code"] == {"sent": 1, "spent": True}
     # В журнале — сотрудник и что было, без самого кода
     assert (
         sql(
