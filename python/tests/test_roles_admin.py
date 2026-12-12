@@ -4,6 +4,8 @@
 - раздел — только с правами roles (у суперадмина); список — сотрудники;
 - «Выдать доступ» существующему пользователю, с ролью;
 - «Роль» и «Личные права» (поверх роли, только из списка выдаваемых);
+- служебной роли (ИИ-помощник Лиана) лично не выдать ничего — только
+  отозвать;
 - «Отключить доступ»: роль и личные права сохраняются;
 - последнего суперадмина нельзя ни понизить, ни отключить; суперадминов
   назначает и снимает только мегаадмин;
@@ -139,6 +141,23 @@ def test_роль_и_личные_права(люди):
         },
     ]
     assert [action for action, *_ in _журнал("users")] == ["updated", "updated"]
+
+
+def test_лиане_сверх_роли_не_выдать(люди):
+    pk = _клиент(is_admin=True, admin_role="liana")
+
+    _act(
+        люди["superadmin"],
+        pk,
+        act="rights",
+        grant=["users.view", "deals.edit"],
+        revoke=["contacts.view"],
+    )
+    _, страница = django(люди["superadmin"], ("get", f"{LIST}{pk}/change/", None))
+
+    [(permissions,)] = sql("select admin_permissions from users where id = %s", [pk])
+    assert permissions == {"grant": [], "revoke": ["contacts.view"]}
+    assert "В панель не входит" in страница["body"]
 
 
 @pytest.mark.parametrize(

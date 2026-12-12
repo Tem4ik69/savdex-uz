@@ -158,4 +158,9 @@ def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None
     if not admin.is_admin or admin.status != "active" or bool(row[7]):
         return None
 
+    # Служебная учётка (ИИ-помощник Лиана) работает только через свой
+    # шлюз: ни панели, ни API склада, ни действий кассы
+    if not admin.enters_panel:
+        return None
+
     return admin
