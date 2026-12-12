@@ -18,6 +18,7 @@ from django.urls import path, re_path
 from savdex import adminlogin, adminpanel, adminsite, visitor
 from savdex.crm import unsubscribe as prospect_unsubscribe
 from savdex.data.meyos import feed as meyos_feed
+from savdex.liana import mcp as liana_mcp
 from savdex.market import urls as market_urls
 from savdex.web import (
     account_actions,
@@ -96,6 +97,8 @@ urlpatterns = [
     path("py/admin/", adminsite.site.urls),
     # Кто вошёл на сайт — по сессии Laravel (этап 3, savdex/visitor.py)
     path("py/whoami", visitor.whoami),
+    # Шлюз ИИ-помощника Лианы — свой коннектор Claude (savdex/liana)
+    path("py/liana/mcp", liana_mcp.endpoint, name="liana.mcp"),
     # Страницы сайта (этап 3, savdex/web/); с этапа 8 Apache передаёт сюда
     # всё, кроме готовых файлов (docker/apache-python.conf)
     re_path(r"^(?:(?:uz|en|zh|tr)/?)?$", home.home, name="home"),

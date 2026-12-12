@@ -71,7 +71,7 @@
 | `deploy/` | машины, compose, скрипты выкладки и копий — [deploy/README.md](deploy/README.md) |
 | `deploy/monitoring/` | агент Grafana Alloy, правила тревог `alerts.yaml` |
 | `.github/workflows/` | CI, staging, preview, prod, alerts |
-| `docs/` | документация: [backlog](docs/backlog.md) — что осталось сделать; [мониторинг](docs/monitoring.md); [резервные копии](docs/backups.md); роли админки, CRM, MEYOS, мини-сайты, почта поддержки |
+| `docs/` | документация: [backlog](docs/backlog.md) — что осталось сделать; [мониторинг](docs/monitoring.md); [резервные копии](docs/backups.md); роли админки, CRM, MEYOS, мини-сайты, почта поддержки; [шлюз Лианы](docs/liana.md) |
 
 ## Как код попадает на сайт
 
