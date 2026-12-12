@@ -30,7 +30,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from savdex import bridge
+from savdex import access, bridge
 
 LOGIN = "/py/admin/login/"
 WRONG = "Неверная почта или пароль."
@@ -132,8 +132,14 @@ def login_page(request: HttpRequest) -> HttpResponse:
     must_change = user is not None and bool(user.get("must_change_password"))
 
     # User::canAccessPanel: администратор и активен; с выданным паролем
-    # пускаем — дальше смена пароля
-    if user is None or not user["is_admin"] or user["status"] != "active":
+    # пускаем — дальше смена пароля. Служебную учётку (ИИ-помощник
+    # Лиана) — нет: тот же ответ, что на неверный пароль
+    if (
+        user is None
+        or not user["is_admin"]
+        or user["status"] != "active"
+        or user.get("admin_role") in access.SERVICE_ROLES
+    ):
         return _page(request, email=email, error=WRONG, status=422)
 
     store = _session(ctx)

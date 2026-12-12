@@ -45,7 +45,18 @@ ROLES: dict[str, str] = {
     # отправить невостребованные на склад — только в своём пункте
     # (market_pickup_point_staff)
     "pickup_point": "Пункт выдачи маркетплейса",
+    # ИИ-помощник Лиана (Claude у директора Anjir Group): не человек, а
+    # служебная учётка шлюза /py/liana/ — см. SERVICE_ROLES
+    "liana": "ИИ-помощник Лиана",
 }
+
+#: Служебные роли: учётка работает не в панели, а через свой шлюз. В
+#: панель, в API склада и на кассу её не пускают ни паролем, ни сессией
+#: сайта (bridge.load_admin, adminlogin), а лично выданные права к роли
+#: не добавляются — потолок задаёт матрица; отозвать лишнее можно
+#: (решение владельца 12.12.2026: «чтобы она не могла ничего левого
+#: делать»)
+SERVICE_ROLES: frozenset[str] = frozenset({"liana"})
 
 #: Роли, которые предлагает панель: мегаадмина назначают только на сервере
 PANEL_ROLES: dict[str, str] = {code: label for code, label in ROLES.items() if code != MEGAADMIN}
@@ -223,6 +234,16 @@ _MATRIX: dict[str, dict[str, str]] = {
         # получении») и отгрузки — раздел market_pickup
         "market_pickup": "m",
     },
+    "liana": {
+        # Только смотреть CRM: найти клиента, его лиды, сделки, задачи и
+        # историю общения. Ни пользователей, ни денег, ни модерации, ни
+        # выгрузок. Что из этого уходит за границу Узбекистана — решает
+        # шлюз (персональные данные граждан не покидают страну)
+        "companies": "r",
+        "leads": "r", "deals": "r", "contacts": "r",
+        "tasks": "r", "communications": "r",
+        "prospects": "r",
+    },
 }  # fmt: skip
 
 #: AdminAccess::EXTRAS — выгрузка и загрузка поимённо
@@ -336,9 +357,15 @@ class Admin:
 
         return ROLES.get(self.role or "", "Роль не назначена")
 
+    @property
+    def enters_panel(self) -> bool:
+        """Пускать ли в панель: служебной учётке туда незачем."""
+        return self.role not in SERVICE_ROLES
+
     def abilities(self) -> list[str]:
         """User::adminAbilities(): роль плюс выданные лично, минус отозванные."""
-        granted = [*abilities_for(self.role), *_strings(self.permissions.get("grant"))]
+        personal = [] if self.role in SERVICE_ROLES else _strings(self.permissions.get("grant"))
+        granted = [*abilities_for(self.role), *personal]
         revoked = set(_strings(self.permissions.get("revoke")))
 
         return [a for a in dict.fromkeys(granted) if a not in revoked]

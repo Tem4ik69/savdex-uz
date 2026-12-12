@@ -66,6 +66,13 @@ from savdex import access
         "status": "blocked",
         "admin_permissions": {"grant": ["settings.view"]},
     },
+    # Служебная учётка Лианы: выдача сверх роли не действует, отзыв — да
+    {
+        "is_admin": True,
+        "admin_role": "liana",
+        "status": "active",
+        "admin_permissions": {"grant": ["users.view", "deals.edit"], "revoke": ["contacts.view"]},
+    },
 ]
 
 #: 41 раздел × 7 действий (с шестью разделами маркетплейса: склад и касса —
@@ -103,6 +110,8 @@ from savdex import access
     "cashier": 4,
     # Пункт выдачи маркетплейса: только свой пункт — m
     "pickup_point": 4,
+    # ИИ-помощник Лиана: 7 разделов CRM — только смотреть
+    "liana": 7,
     "нет-такой": 0,
     None: 0,
 }
@@ -213,6 +222,8 @@ def _admin(case: dict) -> access.Admin:
     (ЧИСЛО_ПРАВ["sales"] + 1, ЧИСЛО_ПРАВ["sales"] + 1, False, "Отдел продаж", ТОЛЬКО_СВОИ["sales"]),
     # Заблокирован: права на бумаге есть, можно — ничего
     (0, ЧИСЛО_ПРАВ["admin"] + 1, False, "Администратор", []),
+    # Лиана: выданное лично не прибавилось, отозванное убыло
+    (ЧИСЛО_ПРАВ["liana"] - 1, ЧИСЛО_ПРАВ["liana"] - 1, False, "ИИ-помощник Лиана", []),
 ]
 
 
@@ -247,6 +258,35 @@ def test_выдачи_и_отзывы():
     assert продавец.can("deals.delete") and продавец.scope_is_own("deals")
     assert "settings.view" in заблокированный.abilities()
     assert not заблокированный.can("settings.view") and not заблокированный.can("users.view")
+
+
+def test_лиана_только_смотрит_crm():
+    """
+    Служебная роль: ни пользователей, ни денег, ни модерации, ни правки,
+    ни выгрузок — и в панель её не пускают (bridge.load_admin, adminlogin).
+    """
+    assert access.abilities_for("liana") == [
+        "companies.view",
+        "leads.view",
+        "deals.view",
+        "contacts.view",
+        "tasks.view",
+        "communications.view",
+        "prospects.view",
+    ]
+    assert {"liana"} == access.SERVICE_ROLES
+
+    лиана = _admin(СОТРУДНИКИ[14])
+
+    assert not лиана.enters_panel
+    assert not лиана.can("users.view") and not лиана.can("deals.edit")
+    assert not лиана.can("contacts.view") and лиана.can("deals.view")
+    # Остальные роли в панель входят
+    assert all(
+        _admin({**СОТРУДНИКИ[3], "admin_role": роль}).enters_panel
+        for роль in access.ROLES
+        if роль != "liana"
+    )
 
 
 def test_сверка_различает():
