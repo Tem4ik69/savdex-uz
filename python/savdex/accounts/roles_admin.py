@@ -87,7 +87,15 @@ def describe_role(role: str) -> str:
     if not sections:
         return "Ничего — роль не найдена."
 
-    return ", ".join(access.SECTIONS.get(s, s) for s in sections) + "."
+    listed = ", ".join(access.SECTIONS.get(s, s) for s in sections) + "."
+
+    if role in access.SERVICE_ROLES:
+        return (
+            f"Только смотреть: {listed[0].lower()}{listed[1:]} В панель не входит — "
+            "работает через свой шлюз; лично выданные права ей не добавляются."
+        )
+
+    return listed
 
 
 def personal_summary(user: User) -> str:
@@ -353,8 +361,10 @@ class RolesAdmin(SavdexModelAdmin):
 
             allowed = {code for code, _ in editing.grantable()}
             was = _permissions(user)
+            # Служебной учётке выдать сверх роли нельзя — только отозвать
+            extra = [] if user.admin_role in access.SERVICE_ROLES else request.POST.getlist("grant")
             now_ = {
-                "grant": [a for a in request.POST.getlist("grant") if a in allowed],
+                "grant": [a for a in extra if a in allowed],
                 "revoke": [a for a in request.POST.getlist("revoke") if a in allowed],
             }
             self._write(request, user, {"admin_permissions": now_})

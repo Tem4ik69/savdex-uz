@@ -11,6 +11,8 @@ Laravel. Проверяется:
 - с выданным паролем — на его смену (RequirePasswordChange);
 - вошедший на сайт сотрудник проходит в админку без повторного входа;
   не сотруднику — 403;
+- служебную учётку (ИИ-помощник Лиана) не пускают ни паролем, ни
+  сессией сайта;
 - выход — из админки и с сайта разом;
 - больше пяти попыток в минуту — 429.
 
@@ -68,6 +70,13 @@ for method, url, data in steps:
             )
         out.append({})
         continue
+    if method == "sql-role":
+        # Роль сменили в панели, пока человек был на сайте
+        import os, psycopg
+        with psycopg.connect(os.environ["DB_URL"], autocommit=True) as db:
+            db.execute("update users set admin_role = %s where email = %s", [data, url])
+        out.append({})
+        continue
     if method == "drop-admin-cookie":
         client.cookies.pop(bridge.COOKIE, None)
         out.append({})
@@ -103,6 +112,7 @@ def люди() -> dict[str, int]:
         ("fresh", True, "support", "active", True),
         ("blocked", True, "support", "blocked", False),
         ("buyer", False, None, "active", False),
+        ("liana", True, "liana", "active", False),
     ):
         [(uid,)] = sql(
             "insert into users (name, email, password, is_admin, admin_role, status, "
@@ -181,6 +191,8 @@ def test_вход_сотрудника_и_сессия_сайта(люди):
         ("buyer@savdex.uz", ПАРОЛЬ),
         ("blocked@savdex.uz", ПАРОЛЬ),
         ("nobody@savdex.uz", ПАРОЛЬ),
+        # Служебная учётка: верный пароль, а ответ — как на неверный
+        ("liana@savdex.uz", ПАРОЛЬ),
     ],
 )
 def test_отказ_без_подсказки(люди, email, password):
@@ -253,6 +265,28 @@ def test_права_сняли_сессия_сайта_осталась_403(лю
 
     assert ответ["status"] == 302
     # Вошёл на сайт, но сотрудником больше не числится — 403, а не круг входа
+    assert раздел["status"] == 403 and "нет доступа к админке" in раздел["body"]
+
+
+def test_служебной_учётке_панель_закрыта_и_с_сессией_сайта(люди):
+    """Роль сменили на служебную — прежняя сессия в панель больше не пускает."""
+    sql("truncate login_attempts")
+    sql("update users set is_admin = true, admin_role = 'support' where id = %s", [люди["buyer"]])
+    try:
+        _, ответ, _, _, раздел = браузер(
+            ["get", "/py/admin/login/", None],
+            вход("buyer@savdex.uz"),
+            ["sql-role", "buyer@savdex.uz", "liana"],
+            ["drop-admin-cookie", "", None],
+            ["get", "/py/admin/", None],
+        )
+    finally:
+        sql(
+            "update users set is_admin = false, admin_role = null where id = %s",
+            [люди["buyer"]],
+        )
+
+    assert ответ["status"] == 302
     assert раздел["status"] == 403 and "нет доступа к админке" in раздел["body"]
 
 
