@@ -89,6 +89,12 @@ jobs:
 
       - run: uv sync --all-groups
 
+      # Роль сайта, как на боевом: проверки применяют к ней grants.sql и ходят
+      # от неё в Django (SAVDEX_PARITY_DJANGO_URL) — забытые в миграции права
+      # видны здесь, а не на боевом. Пароль — только для этой одноразовой базы
+      - name: Роль сайта savdex_django
+        run: psql "postgres://savdex:savdex@127.0.0.1:5432/savdex_test" -c "create role savdex_django login password 'savdex_django'"
+
       - name: Тесты
         # Упавшие тесты — ещё и аннотациями: видны на странице запуска без журнала
         run: |
@@ -104,3 +110,4 @@ jobs:
         env:
           SAVDEX_TEST_PG_URL: postgres://savdex:savdex@127.0.0.1:5432/savdex_test
           SAVDEX_PARITY_PG_URL: postgres://savdex:savdex@127.0.0.1:5432/savdex_test
+          SAVDEX_PARITY_DJANGO_URL: postgres://savdex_django:savdex_django@127.0.0.1:5432/savdex_test
