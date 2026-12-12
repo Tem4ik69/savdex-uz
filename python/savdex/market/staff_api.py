@@ -1753,13 +1753,16 @@ def point_code_verify(request: HttpRequest, staff: _Staff, data: Mapping[str, An
     store = _point_store(staff.ctx)
     current = store.get(_CODE_KEY) if store is not None else None
 
+    # Код ни разу не запрашивали — так и сказать, а не «истёк»
     if store is None or not isinstance(current, dict):
-        return staff.field("code", "code_expired")
+        return staff.field("code", "code_not_requested")
 
     sent = int(current.get("sent", 0))
 
-    if int(time.time()) - sent > POINT_CODE_TTL:
-        store.forget(_CODE_KEY)
+    # Истёкший или сгоревший код остаётся в сессии пометкой (без отпечатка):
+    # следующая попытка — тоже «истёк, запросите новый», а не «не запрашивали»
+    if current.get("spent") or int(time.time()) - sent > POINT_CODE_TTL:
+        store.put(_CODE_KEY, {"sent": sent, "spent": True})
 
         return staff.field("code", "code_expired")
 
@@ -1775,7 +1778,7 @@ def point_code_verify(request: HttpRequest, staff: _Staff, data: Mapping[str, An
     )
 
     if result == "over":
-        store.forget(_CODE_KEY)
+        store.put(_CODE_KEY, {"sent": sent, "spent": True})
 
         return staff.field("code", "code_expired")
 
