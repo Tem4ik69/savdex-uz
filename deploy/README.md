@@ -300,6 +300,17 @@ Actions → Repository secrets боевого быть не должно.
 - Общий вход на двух адресах (кука сессии на `.savdex.uz`, своё имя куки
   у тестового) — в коде сайта, не здесь.
 
+## Шлюз Лианы — свой адрес
+
+Коннектор Claude ИИ-помощника Лианы ([docs/liana.md](../docs/liana.md))
+— `mcp.savdex.uz`. Блок Caddy дописывает `prod-app.sh`, только если задана
+переменная `LIANA_MCP_DOMAIN`: он пускает только исходящие адреса
+Anthropic (`ANTHROPIC_IPS`) и только к `/py/liana/mcp`, остальным — 403,
+и передаёт запрос на машину админки. На `savdex.uz` путь `/py/liana/`
+закрыт (404). Отпечаток ключа — секрет `LIANA_MCP_KEY_SHA256` →
+`liana.env` на машине админки. DNS: A-запись `mcp` → публичный IP сети
+`savdex-prod`.
+
 ## Боевые машины
 
 Три машины Ubuntu 24.04 в одной частной сети `savdex-prod` (тестовый
@@ -349,6 +360,9 @@ Actions → Repository secrets боевого быть не должно.
                           signals.env — адреса сигналов Healthchecks
                           приложения (MARKET_HC_PING_PAYMENTS, пишет prod.yml
                           на машине админки; у сайта — пустой);
+                          liana.env — отпечаток ключа шлюза Лианы
+                          (LIANA_MCP_KEY_SHA256, пишет prod.yml на машине
+                          админки; у сайта — пустой; docs/liana.md);
                           role.env, compose.env, Caddyfile — пишет prod-app.sh
 /opt/savdex/pg            файлы базы (только машина базы)
 /srv/savdex/storage       общая папка: public, private, cache (только машина базы)

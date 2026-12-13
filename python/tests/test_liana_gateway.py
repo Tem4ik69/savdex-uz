@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import subprocess
 import sys
 from typing import Any
@@ -38,12 +39,12 @@ pytestmark = нужна_база
 
 #: Django в отдельном процессе: шаги — (метод, тело JSON или None, ключ)
 ПРОБА = """
-import json, sys
+import json, os, sys
 import django
 django.setup()
 from django.test import Client
 
-client = Client(HTTP_X_FORWARDED_FOR="203.0.113.9")
+client = Client(HTTP_X_FORWARDED_FOR=os.environ["ПРОБА_АДРЕС"])
 out = []
 for method, body, key in json.loads(sys.argv[1]):
     headers = {"HTTP_AUTHORIZATION": f"Bearer {key}"} if key else {}
@@ -81,6 +82,9 @@ def шлюз(*steps: tuple[str, Any, str | None], env: dict[str, str] | None = N
             **ОКРУЖЕНИЕ,
             "DJANGO_SETTINGS_MODULE": "savdex.settings",
             "PYTHONPATH": str(PYTHON),
+            # Счётчик неверных ключей — по сети, а его файл переживает запуск
+            # тестов: у каждой пробы сеть своя
+            "ПРОБА_АДРЕС": f"2001:db8:{secrets.token_hex(2)}:{secrets.token_hex(2)}::1",
             **ВКЛЮЧЁН,
             **(env if env is not None else {}),
         },
@@ -287,6 +291,20 @@ def test_выключен_и_чужие(crm):
     assert не_админка[0]["status"] == 404
     assert без_ключа["status"] == 401 and чужой["status"] == 401
     assert get["status"] == 405
+
+
+def test_чужие_ключи_не_закрывают_шлюз_лиане(crm):
+    """Все клиенты Anthropic — из одних сетей: неверные ключи считаются, верный — проходит."""
+    пинг = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    *чужие, лиана = шлюз(
+        *[("post", пинг, f"чужой-{n}") for n in range(12)],
+        ("post", пинг, КЛЮЧ),
+        # Как на боевом: счётчик — в файловом кэше
+        env={"CACHE_STORE": "file"},
+    )
+
+    assert [о["status"] for о in чужие] == [401] * 10 + [429] * 2
+    assert лиана["status"] == 200 and json.loads(лиана["body"])["result"] == {}
 
 
 def test_протокол(crm):

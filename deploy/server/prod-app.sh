@@ -14,6 +14,9 @@
 #   на машине сайта с новой схемой.
 # --password-stdin (машина сайта) — первая строка ввода: пароль на весь
 #   сайт (логин savdex), на время репетиции переезда; пустая — без пароля.
+# LIANA_MCP_DOMAIN=… (машина сайта) — адрес шлюза ИИ-помощника Лианы
+#   (docs/liana.md): Caddy пускает к нему только адреса Anthropic и
+#   передаёт запрос на машину админки. Пусто — шлюза нет.
 #
 # Образ savdex:<версия> уже должен быть на машине: его собирает
 # prod-build.sh на машине админки и присылает на машину сайта. Адрес
@@ -32,6 +35,12 @@ SITE_DOMAIN=${SITE_DOMAIN:-savdex.uz}
 : "${DB_IP:?частный адрес машины базы}" "${ADMIN_IP:?частный адрес машины админки}"
 AUTH_USER=savdex
 KEEP_IMAGES=3
+LIANA_MCP_DOMAIN=${LIANA_MCP_DOMAIN:-}
+# С этих адресов Claude обращается к коннекторам — из облака Anthropic, а
+# не с компьютера, где открыт (platform.claude.com/docs/en/api/ip-addresses,
+# «Outbound IP addresses»; «без предупреждения не меняются»). Сменятся —
+# поправить здесь
+ANTHROPIC_IPS="160.79.104.0/21 153.61.208.0/20"
 
 migrate=0
 password_stdin=0
@@ -42,6 +51,15 @@ for arg in "$@"; do
         *) echo "Неизвестный параметр: $arg" >&2; exit 1 ;;
     esac
 done
+
+# Адрес шлюза Лианы попадает в Caddyfile как есть — только имя хоста
+if [ -n "$LIANA_MCP_DOMAIN" ]; then
+    if ! [[ $LIANA_MCP_DOMAIN =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+        || [ "$LIANA_MCP_DOMAIN" = "$SITE_DOMAIN" ]; then
+        echo "ОШИБКА: адрес шлюза Лианы (LIANA_MCP_DOMAIN) — не имя хоста или совпадает с адресом сайта." >&2
+        exit 1
+    fi
+fi
 
 case "$ROLE" in
     web) overlay=compose.web.yml ;;
@@ -56,6 +74,11 @@ mkdir -p "$ENV_DIR"
 # обязательны: нет файла — пустой, иначе compose не поднимет контейнер
 if [ ! -e "$ENV_DIR/signals.env" ]; then
     : > "$ENV_DIR/signals.env"
+fi
+# Отпечаток ключа шлюза Лианы (liana.env, compose.yml) — пишет prod.yml на
+# машине админки из секрета; нет файла — пустой: шлюза нет (404)
+if [ ! -e "$ENV_DIR/liana.env" ]; then
+    : > "$ENV_DIR/liana.env"
 fi
 
 for file in db.env app.env; do
@@ -206,6 +229,13 @@ $SITE_DOMAIN {
 	request_header -CF-Connecting-IP
 	request_header -True-Client-IP
 
+	# Шлюз Лианы — не здесь: у него свой адрес, и пускают к нему только
+	# адреса Anthropic (блок ниже, docs/liana.md)
+	@liana path /py/liana /py/liana/*
+	handle @liana {
+		respond 404
+	}
+
 	# Админка — на своей машине (частная сеть). Остальное — сайт.
 	# Пока приложение перезапускается (выкладка), его порт закрыт: Caddy
 	# держит запрос до минуты и повторяет, а не отвечает посетителю 502
@@ -249,6 +279,44 @@ www.savdex.uz {
 # savdex.uz, адрес — в DJANGO_ALLOWED_HOSTS и MARKET_DOMAIN
 market.savdex.uz {
 	redir https://savdex.uz{uri} temporary
+}
+CADDY
+    fi
+    if [ -n "$LIANA_MCP_DOMAIN" ]; then
+        cat >> "$ENV_DIR/Caddyfile" <<CADDY
+
+# Шлюз ИИ-помощника Лианы (docs/liana.md). Пускает только адреса Anthropic
+# и только к самому шлюзу, остальным — 403. Ключ проверяет сам шлюз на
+# машине админки (отпечаток — liana.env). Хост — адрес сайта: его знает
+# Django (DJANGO_ALLOWED_HOSTS)
+$LIANA_MCP_DOMAIN {
+	request_header -CF-Connecting-IP
+	request_header -True-Client-IP
+
+	# Тело запроса — до 64 КиБ, как у самого шлюза
+	request_body {
+		max_size 64KiB
+	}
+
+	@anthropic {
+		remote_ip $ANTHROPIC_IPS
+		path /py/liana/mcp
+	}
+	handle @anthropic {
+		reverse_proxy $ADMIN_IP:10000 {
+			header_up Host $SITE_DOMAIN
+			lb_try_duration 60s
+			lb_try_interval 500ms
+		}
+	}
+	handle {
+		respond 403
+	}
+
+	log {
+		output stdout
+		format console
+	}
 }
 CADDY
     fi

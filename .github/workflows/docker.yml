@@ -122,6 +122,7 @@ jobs:
             -e DB_CONNECTION=pgsql \
             -e DB_URL=postgres://savdex:savdex@127.0.0.1:5432/savdex_test \
             -e DJANGO_DATABASE_URL=postgres://savdex:savdex@127.0.0.1:5432/savdex_test \
+            -e LIANA_MCP_KEY_SHA256="$(printf ci | sha256sum | cut -d' ' -f1)" \
             savdex:ci
 
           for i in $(seq 1 90); do
@@ -143,6 +144,10 @@ jobs:
           grep -q 'name="_token"' /tmp/login.html
           test "$(to http://127.0.0.1:18080/py/admin/exports/)" \
             = "302 http://127.0.0.1:18080/py/admin/login/?next=/py/admin/exports/"
+          # Шлюз Лианы (docs/liana.md) отвечает только в процессе админки:
+          # там без ключа — 401, процесс сайта ответил бы 404. Отпечаток
+          # выдуманный, только для этой проверки
+          test "$(code -X POST http://127.0.0.1:18080/py/liana/mcp)" = 401
           # Бывшая панель Filament — в админку Django (этап 8)
           test "$(to http://127.0.0.1:18080/admin/login)" = "302 http://127.0.0.1:18080/py/admin/login/"
           test "$(to http://127.0.0.1:18080/admin)" = "302 http://127.0.0.1:18080/py/admin/"

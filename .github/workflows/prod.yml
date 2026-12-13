@@ -53,6 +53,10 @@
 #                                проверки восстановления в Healthchecks.io (docs/monitoring.md)
 #   secrets.MARKET_HC_PING_PAYMENTS  сигнал ночной сверки оплат маркетплейса
 #                                (машина админки, signals.env; docs/monitoring.md)
+#   secrets.LIANA_MCP_KEY_SHA256 отпечаток ключа шлюза Лианы, 64 знака hex
+#                                (машина админки, liana.env; docs/liana.md); нет — шлюза нет
+#   vars.LIANA_MCP_DOMAIN        адрес шлюза Лианы (mcp.savdex.uz): Caddy пускает к
+#                                нему только адреса Anthropic; нет — блока в Caddy нет
 #   vars.GRAFANA_PROM_URL, GRAFANA_PROM_USER, secrets.GRAFANA_ALLOY_TOKEN — агент
 #                                мониторинга Grafana Alloy (docs/monitoring.md)
 #   vars.PROD_HOST               публичный IP сети savdex-prod
@@ -239,6 +243,7 @@ jobs:
       ADMIN_IP: ${{ vars.PROD_ADMIN_IP }}
       DB_IP: ${{ vars.PROD_DB_IP }}
       SITE_DOMAIN: ${{ vars.PROD_DOMAIN || 'new.savdex.uz' }}
+      LIANA_MCP_DOMAIN: ${{ vars.LIANA_MCP_DOMAIN }}
       KNOWN_HOSTS: ${{ vars.PROD_KNOWN_HOSTS }}
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
 
@@ -455,6 +460,8 @@ jobs:
           # Сигнал ночной сверки оплат маркетплейса в Healthchecks.io
           # (docs/monitoring.md); нет — без него
           MARKET_HC_PING_PAYMENTS: ${{ secrets.MARKET_HC_PING_PAYMENTS }}
+          # Отпечаток ключа шлюза Лианы (docs/liana.md); нет — шлюза нет (404)
+          LIANA_MCP_KEY_SHA256: ${{ secrets.LIANA_MCP_KEY_SHA256 }}
         run: |
           set -euo pipefail
           tag=$(git rev-parse HEAD | cut -c1-12)
@@ -474,6 +481,17 @@ jobs:
               printf 'MARKET_HC_PING_PAYMENTS=%s\n' "$MARKET_HC_PING_PAYMENTS"
             fi
           } | ssh admin 'umask 077; mkdir -p /opt/savdex/env; cat > /opt/savdex/env/signals.env'
+          # Отпечаток ключа шлюза Лианы — так же, через stdin; только 64 знака
+          # hex (sha256 ключа, не сам ключ). Не тот — ошибка шага
+          if [ -n "$LIANA_MCP_KEY_SHA256" ] && ! [[ $LIANA_MCP_KEY_SHA256 =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Секрет LIANA_MCP_KEY_SHA256 — не отпечаток sha256 (64 знака hex, docs/liana.md)"
+            exit 1
+          fi
+          {
+            if [ -n "$LIANA_MCP_KEY_SHA256" ]; then
+              printf 'LIANA_MCP_KEY_SHA256=%s\n' "${LIANA_MCP_KEY_SHA256,,}"
+            fi
+          } | ssh admin 'umask 077; mkdir -p /opt/savdex/env; cat > /opt/savdex/env/liana.env'
           ssh admin "SAVDEX_ROLE=admin DB_IP='$DB_IP' ADMIN_IP='$ADMIN_IP' SITE_DOMAIN='$SITE_DOMAIN' \
             bash /opt/savdex/src/deploy/server/prod-app.sh '$tag' --migrate"
 
@@ -490,6 +508,7 @@ jobs:
           fi
           printf '%s\n' "$password" \
             | ssh web "SAVDEX_ROLE=web DB_IP='$DB_IP' ADMIN_IP='$ADMIN_IP' SITE_DOMAIN='$SITE_DOMAIN' \
+                LIANA_MCP_DOMAIN='$LIANA_MCP_DOMAIN' \
                 bash /opt/savdex/src/deploy/server/prod-app.sh '$tag' --password-stdin"
 
       - name: Проверка снаружи
@@ -519,6 +538,30 @@ jobs:
           done
           # Админка — с машины админки: на её странице входа — форма Django
           curl -fsS "${auth[@]}" "https://$SITE_DOMAIN/py/admin/login/" | grep -q 'name="_token"'
+
+          # Шлюз Лианы (docs/liana.md): на адресе сайта его нет — 404, а на
+          # своём адресе отсюда (GitHub — не Anthropic) — 403 от Caddy
+          status=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -X POST "https://$SITE_DOMAIN/py/liana/mcp" || true)
+          echo "https://$SITE_DOMAIN/py/liana/mcp — $status"
+          if [ "$status" != 404 ]; then
+            echo "::error::Шлюз Лианы на адресе сайта отвечает $status, а не 404"
+            exit 1
+          fi
+          if [ -n "$LIANA_MCP_DOMAIN" ]; then
+            # Сертификат для адреса шлюза Caddy получает при первом обращении
+            for _ in $(seq 1 60); do
+              status=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$LIANA_MCP_DOMAIN/py/liana/mcp" || true)
+              [ "$status" != 000 ] && break
+              sleep 5
+            done
+            echo "https://$LIANA_MCP_DOMAIN/py/liana/mcp — $status"
+            if [ "$status" = 000 ]; then
+              echo "::warning::Адрес шлюза Лианы $LIANA_MCP_DOMAIN не отвечает: нет записи DNS или сертификата (docs/liana.md)"
+            elif [ "$status" != 403 ]; then
+              echo "::error::Шлюз Лианы отвечает не адресу Anthropic $status, а не 403"
+              exit 1
+            fi
+          fi
 
       - name: Мониторинг
         # Агент Grafana Alloy на машинах (docs/monitoring.md, шаг 2): цифры

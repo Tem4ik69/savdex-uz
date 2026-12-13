@@ -247,14 +247,16 @@ def endpoint(request: HttpRequest) -> HttpResponse:
 
         return response
 
-    network = client_network(request) or ""
-    bad_key = f"liana-mcp-bad:{hashlib.sha1(network.encode()).hexdigest()}"
-
-    if throttle.too_many(bad_key, BAD_KEYS_PER_MINUTE):
-        return _json({"error": "too_many_attempts"}, 429)
-
     if not _key_ok(request):
-        throttle.hit(bad_key)
+        # Считаются только неверные ключи, и верный ключ этот счётчик не
+        # останавливает: к шлюзу ходят все клиенты Anthropic из одних и тех же
+        # сетей, и чужой коннектор с неверным ключом иначе закрыл бы его Лиане
+        network = client_network(request) or ""
+        bad_key = f"liana-mcp-bad:{hashlib.sha1(network.encode()).hexdigest()}"
+
+        if not throttle.take(bad_key, BAD_KEYS_PER_MINUTE):
+            return _json({"error": "too_many_attempts"}, 429)
+
         response = _json({"error": "unauthorized"}, 401)
         response["WWW-Authenticate"] = 'Bearer realm="savdex-liana"'
 
