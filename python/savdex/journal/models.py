@@ -57,6 +57,10 @@ ACTIONS = {
     "pickup_code_failed": "Неверный код выдачи",
     # Экран пункта, код из Telegram (savdex/market/staff_api.py)
     "point_code_failed": "Неверный код входа пункта",
+    # Второй фактор входа сотрудников (savdex/twofactor.py)
+    "two_factor_enabled": "2FA: подключена",
+    "two_factor_failed": "2FA: неверный код",
+    "two_factor_reset": "2FA: сброшена",
 }
 
 

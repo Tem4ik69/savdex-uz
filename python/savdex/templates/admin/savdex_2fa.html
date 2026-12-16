@@ -1,0 +1,44 @@
+{% extends "admin/savdex_login.html" %}
+{% comment %}
+  Второй шаг входа в админку (savdex/adminlogin.py, two_factor_page):
+  код из приложения-аутентификатора. Ещё не подключал — сначала QR-код
+  и ключ для ручного ввода. Форма несёт токен сессии (_token).
+{% endcomment %}
+{% block content %}
+<style>
+  .sx-2fa-qr { display: flex; justify-content: center; margin: 0 0 12px; }
+  .sx-2fa-qr svg { width: 200px; height: 200px; background: #fff; border-radius: 8px; }
+  .sx-2fa-key { font-family: monospace; font-size: 15px; text-align: center; word-break: break-all; margin: 0 0 16px; }
+  .sx-2fa-text { color: var(--sx-muted); font-size: 14px; margin: 0 0 16px; }
+  .sx-login-card input[name="code"] { width: 100%; box-sizing: border-box; font-size: 20px; letter-spacing: 4px; text-align: center; }
+</style>
+<div id="content-main" class="sx-login-card">
+  <div class="sx-login-brand">
+    {% if savdex_logo %}<img src="{{ savdex_logo }}" alt="">{% endif %}
+    <h1>{{ site_header }}</h1>
+    <p>{% if setup %}Подключение входа с кодом{% else %}Код подтверждения{% endif %}</p>
+  </div>
+  {% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+  {% if setup %}
+    <p class="sx-2fa-text">
+      Вход в админку теперь — с паролем и кодом из приложения-аутентификатора
+      (Google Authenticator, Microsoft Authenticator, Aegis). Отсканируйте
+      QR-код в приложении или введите ключ вручную, затем — шестизначный код из него.
+    </p>
+    <div class="sx-2fa-qr">{{ qr }}</div>
+    <p class="sx-2fa-key">{{ secret }}</p>
+  {% else %}
+    <p class="sx-2fa-text">Введите шестизначный код из приложения-аутентификатора для {{ account }}.</p>
+  {% endif %}
+  <form method="post" action="{% url 'savdex_admin_2fa' %}" id="login-form">
+    <input type="hidden" name="_token" value="{{ token }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="sx-field">
+      <label class="required" for="id_code">Код</label>
+      <input type="text" name="code" id="id_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" autofocus required>
+    </div>
+    <input type="submit" class="default" value="{% if setup %}Подключить и войти{% else %}Войти{% endif %}">
+  </form>
+  <p class="sx-2fa-text" style="margin-top:16px">Потеряли телефон — обратитесь к мегаадмину: он сбросит подключение.</p>
+</div>
+{% endblock %}

@@ -19,6 +19,10 @@ dependencies = [
     "regex>=2024.11",
     "idna>=3.7",
     "pypinyin>=0.55",
+    # Второй фактор входа сотрудников (savdex/twofactor.py): коды TOTP и
+    # QR-код для приложения — без сторонних сервисов
+    "pyotp>=2.9",
+    "segno>=1.6",
 ]
 
 [dependency-groups]
