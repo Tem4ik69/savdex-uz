@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { localize } from '@/lib/locale';
+import { assignSafe } from '@/lib/safeRedirect';
 import { lang } from '@/market/lang';
 import { commonText } from '@/market/text/common';
 
@@ -76,7 +77,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
     // needCode — вход уже есть, не хватает кода из Telegram (экран пункта): не на вход
     if (response.status === 401 && loginRedirect && data.needCode !== true) {
-        window.location.assign(typeof data.login === 'string' ? data.login : localize('/login'));
+        assignSafe(data.login, localize('/login'));
     }
 
     throw new ApiError(

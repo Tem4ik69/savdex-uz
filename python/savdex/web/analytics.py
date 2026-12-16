@@ -76,11 +76,40 @@ def head_tags(path: str) -> list[str]:
         return []
 
     return [
-        f'<script async src="https://www.googletagmanager.com/gtag/js?id={ga}"></script>',
-        "<script>window.dataLayer=window.dataLayer||[];"
-        "function gtag(){dataLayer.push(arguments);}"
-        f"gtag('js',new Date());gtag('config','{ga}',{{send_page_view:false}});</script>",
+        f'<script async src="{GTAG_ORIGIN}/gtag/js?id={ga}"></script>',
+        f"<script>{_inline(ga)}</script>",
     ]
+
+
+#: Откуда грузится gtag.js — для script-src (savdex/web/headers.py)
+GTAG_ORIGIN = "https://www.googletagmanager.com"
+
+
+def _inline(ga: str) -> str:
+    """Встроенная часть тега: очередь dataLayer и настройка потока."""
+    return (
+        "window.dataLayer=window.dataLayer||[];"
+        "function gtag(){dataLayer.push(arguments);}"
+        f"gtag('js',new Date());gtag('config','{ga}',{{send_page_view:false}});"
+    )
+
+
+def csp_script_hashes() -> list[str]:
+    """
+    Отпечаток встроенной части тега для script-src CSP: без него будущий
+    строгий CSP выключил бы аналитику. Тега нет — и отпечатка нет.
+    """
+    import base64
+    import hashlib
+
+    ga = measurement_id()
+
+    if not ga:
+        return []
+
+    digest = hashlib.sha256(_inline(ga).encode()).digest()
+
+    return [f"'sha256-{base64.b64encode(digest).decode()}'"]
 
 
 def _clean(params: dict[str, Any]) -> dict[str, Any]:
