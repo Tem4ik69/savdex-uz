@@ -88,8 +88,10 @@ def test_ключ_тестового_в_своём_окружении_с_осн�
     # последней такой записи prod.yml выбирает кандидата
     assert "    environment:\n      name: staging\n      deployment: false\n" in текст
     assert f"github.ref == '{MAIN}'" in текст.split("\n    runs-on:", 1)[0]
-    # Прежний общий ключ — только пока своего нет
-    assert "secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY" in текст
+    # Только свой ключ: ключ боевых машин — даже не запасным (у staging нет
+    # одобрения, проверка 16.12, №2)
+    assert "SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}" in текст
+    assert "DEPLOY_SSH_KEY" not in _текст(имя)
     # Остальным задачам ключ не нужен
     for название, другая in задачи.items():
         assert название == задача or "secrets." not in другая
@@ -120,3 +122,27 @@ def test_у_выкладки_и_кода_владельца_базы_есть_в
     assert команды
     for команда in команды:
         assert f"/python/savdex/management/commands/{команда}.py" in владельцы, команда
+
+
+# ── Ключи машин и токен checkout (проверка 16.12, №12 и №15) ────────
+
+
+def test_релиз_без_закреплённых_ключей_машин_не_идёт():
+    """Пустая PROD_KNOWN_HOSTS — ошибка, а не ssh-keyscan: снятый по сети ключ не проверен."""
+    текст = _текст("prod.yml")
+
+    assert "ssh-keyscan" not in текст.replace("снятый ssh-keyscan", "")
+    assert 'if [ -z "$KNOWN_HOSTS" ]; then' in текст
+    блок = текст.split('if [ -z "$KNOWN_HOSTS" ]; then', 1)[1].split("fi\n", 1)[0]
+    assert "exit 1" in блок
+
+
+@pytest.mark.parametrize("имя", sorted(p.name for p in WORKFLOWS.glob("*.yml")))
+def test_checkout_не_оставляет_токен_в_git(имя):
+    """У каждого actions/checkout — persist-credentials: false."""
+    строки = _текст(имя).splitlines()
+
+    for номер, строка in enumerate(строки):
+        if "uses: actions/checkout@" in строка:
+            дальше = "\n".join(строки[номер + 1 : номер + 6])
+            assert "persist-credentials: false" in дальше, f"{имя}:{номер + 1}"

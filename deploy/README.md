@@ -257,8 +257,9 @@ Actions → Repository secrets боевого быть не должно.
 3. GitHub → Settings → Environments → `staging`: ограничить ветку, как
    выше, и завести секрет `STAGING_SSH_KEY` — файл `savdex-staging`
    целиком.
-4. Actions → staging → Run workflow с `main`. Предупреждения «Тестовый ещё
-   на общем ключе» больше нет — перешли.
+4. Actions → staging → Run workflow с `main`: прошёл — перешли. Ключ
+   боевых машин (`DEPLOY_SSH_KEY`) staging.yml и preview.yml больше не
+   берут даже запасным: без `STAGING_SSH_KEY` выкладка тестового падает.
 
 **Затем сменить ключ боевых машин:**
 
@@ -487,9 +488,12 @@ Telegram ([docs/monitoring.md](../docs/monitoring.md)).
    `STAGING_PASSWORD` — только на время репетиции: пока `PROD_DOMAIN` —
    не `savdex.uz`, prod.yml закрывает им сайт; релизу на `savdex.uz` он
    не нужен.
-5. **Actions → prod → Run workflow** с галочкой «bootstrap». В сводке
-   запуска (Summary) — ключи машин: сохранить переменной
-   `PROD_KNOWN_HOSTS`.
+5. Переменная `PROD_KNOWN_HOSTS` — ключи трёх машин, по строке
+   «адрес ssh-ed25519 ключ»: публичный адрес и частный адрес машины сайта,
+   частные адреса админки и базы. Ключ снимать на самой машине через
+   консоль облака (`cat /etc/ssh/ssh_host_ed25519_key.pub`), а не
+   `ssh-keyscan` по сети: без этой переменной релиз не идёт. Затем
+   **Actions → prod → Run workflow** с галочкой «bootstrap».
 6. Настройки приложения (`APP_KEY`, почта, оплата, Telegram) — в
    `app.env` на машинах сайта и админки: [server/env-merge.sh](server/env-merge.sh).
 7. Проверить `https://new.savdex.uz`: сайт, вход, админка, картинки,
