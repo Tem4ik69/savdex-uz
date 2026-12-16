@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import hmac
+
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
@@ -28,7 +30,7 @@ def view(request: HttpRequest, pk: str, token: str) -> HttpResponse:
 
     if request.method == "POST":
         prospect = prospects.unsubscribe(number, token)
-    elif token == prospects.unsubscribe_token(number):
+    elif hmac.compare_digest(token.encode(), prospects.unsubscribe_token(number).encode()):
         prospect = Prospect.everything.filter(pk=number).first()
     else:
         prospect = None

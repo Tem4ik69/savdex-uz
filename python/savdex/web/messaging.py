@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from savdex.masking import masked
+from savdex.masking import http_error, masked
 
 log = logging.getLogger("savdex.messaging")
 
@@ -68,7 +68,7 @@ def telegram(chat_id: str, text: str) -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("telegram.send_error: %s", masked(e))
+        log.warning("telegram.send_error: %s", http_error(e))
 
         return False
 
@@ -138,7 +138,7 @@ def telegram_send(chat_id: str, text: str, buttons: list[list[Button]] | None = 
     try:
         response = httpx.post(_api("sendMessage"), json=payload, timeout=TIMEOUT)
     except httpx.HTTPError as e:
-        log.warning("telegram.send_error: %s", masked(e))
+        log.warning("telegram.send_error: %s", http_error(e))
 
         return Sent(False)
 
@@ -208,7 +208,8 @@ def _call(method: str, payload: dict[str, object]) -> tuple[bool, str]:
     try:
         response = httpx.post(_api(method), json=payload, timeout=TIMEOUT)
     except httpx.HTTPError as e:
-        return False, str(e)
+        # Не str(e): в тексте ошибки httpx — адрес с токеном бота
+        return False, f"Telegram не ответил ({http_error(e)})."
 
     try:
         body = response.json()
@@ -297,7 +298,7 @@ def whatsapp(phone: str, value: str, locale: str = "ru") -> bool:
             timeout=TIMEOUT,
         )
     except httpx.HTTPError as e:
-        log.warning("whatsapp.send_error: %s", masked(e))
+        log.warning("whatsapp.send_error: %s", http_error(e))
 
         return False
 
