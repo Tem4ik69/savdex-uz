@@ -40,3 +40,47 @@ def test_заголовки_на_https():
     )
     assert response["X-Content-Type-Options"] == "nosniff"
     assert "camera=()" in response["Permissions-Policy"]
+
+
+# ── CSP в режиме отчёта (проверка 16.12, №11) ───────────────────────
+
+
+def _директивы(policy: str) -> dict[str, list[str]]:
+    return {
+        part.split()[0]: part.split()[1:] for part in (p.strip() for p in policy.split(";")) if part
+    }
+
+
+def test_csp_пока_только_отчёт(monkeypatch):
+    monkeypatch.delenv("GA4_MEASUREMENT_ID", raising=False)
+    monkeypatch.setenv("APP_ENV", "local")
+    response = Client().get("/up")
+    отчёт = _директивы(response["Content-Security-Policy-Report-Only"])
+
+    # Блокирующий CSP — прежний, без script-src: сначала только отчёт
+    assert "script-src" not in response["Content-Security-Policy"]
+    assert отчёт["script-src"] == ["'self'", "https://www.googletagmanager.com"]
+    assert "'unsafe-inline'" not in отчёт["script-src"]
+    assert отчёт["object-src"] == ["'none'"]
+    assert отчёт["frame-ancestors"] == ["'self'"]
+
+
+def test_csp_учитывает_тег_ga(monkeypatch):
+    """Отпечаток в script-src — ровно от встроенного скрипта, который ставит head_tags."""
+    import base64
+    import hashlib
+    import re
+
+    from savdex.web import analytics, headers
+
+    monkeypatch.setenv("GA4_MEASUREMENT_ID", "G-TEST1234")
+    теги = analytics.head_tags("/catalog")
+    [встроенный] = [t for t in теги if t.startswith("<script>")]
+    тело = re.fullmatch(r"<script>(.*)</script>", встроенный, re.S).group(1)
+    отпечаток = base64.b64encode(hashlib.sha256(тело.encode()).digest()).decode()
+
+    отчёт = _директивы(headers.report_only_policy())
+
+    assert f"'sha256-{отпечаток}'" in отчёт["script-src"]
+    assert "https://www.googletagmanager.com" in отчёт["script-src"]
+    assert "https://*.google-analytics.com" in отчёт["connect-src"]

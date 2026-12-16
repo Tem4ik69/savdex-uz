@@ -46,6 +46,9 @@ class Касса:
         self.режим = "ok"
         #: Добавка к ответу getOrderStatus — например, списанная сумма
         self.статус: dict[str, Any] = {}
+        #: Без суммы в добавке — списано ровно по счёту (сумма счёта из
+        #: базы), как отвечает настоящий Uzum. False — Uzum суммы не прислал
+        self.сумма_по_счёту = True
         self.запросы: list[dict[str, Any]] = []
         касса = self
 
@@ -92,11 +95,24 @@ class Касса:
 
         # getOrderStatus: статус заказа в поле, которое выбрал Uzum
         if self.режим in ("completed", "processing"):
+            по_счёту: dict[str, Any] = {}
+
+            if self.сумма_по_счёту and not self.статус:
+                найдено = sql(
+                    "select amount from payments where external_id = %s or number = %s "
+                    "or id in (select payment_id from payment_transactions "
+                    "where provider_transaction_id = %s) order by id limit 1",
+                    [str(тело.get("orderId"))] * 3,
+                )
+                if найдено:
+                    по_счёту = {"amount": int(найдено[0][0]) * 100}
+
             return 200, {
                 "errorCode": 0,
                 "result": {
                     "orderId": тело.get("orderId"),
                     "orderStatus": self.режим.upper(),
+                    **по_счёту,
                     **self.статус,
                 },
             }

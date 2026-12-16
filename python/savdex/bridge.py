@@ -67,20 +67,25 @@ def safe_next(value: Any) -> str:  # noqa: ANN401
     return text
 
 
-def stamp(password_hash: str | None, remember_token: str | None = None) -> str:
+def stamp(
+    password_hash: str | None,
+    remember_token: str | None = None,
+    second_factor: str | None = None,
+) -> str:
     """
-    Отпечаток пароля и токена «запомнить меня» для куки входа: HMAC,
-    коротко. Сами они в куку не попадают; сменили пароль или закрыли все
-    входы (editing.end_everywhere — токен новый) — отпечаток другой.
+    Отпечаток пароля, токена «запомнить меня» и подключения второго фактора
+    (users.two_factor_confirmed_at, savdex/twofactor.py) для куки входа:
+    HMAC, коротко. Сами они в куку не попадают; сменили пароль, закрыли все
+    входы (editing.end_everywhere — токен новый) или сбросили 2FA —
+    отпечаток другой. «v2» — куки, выданные до второго фактора, не действуют.
     """
     if not password_hash:
         return ""
 
     key = settings.SECRET_KEY.encode()
+    message = f"v2|{password_hash}|{remember_token or ''}|{second_factor or ''}"
 
-    return hmac.new(
-        key, f"{password_hash}|{remember_token or ''}".encode(), hashlib.sha256
-    ).hexdigest()[:16]
+    return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def session_cookie(uid: int, stamp: str = "") -> str:
@@ -116,6 +121,13 @@ def session_uid(value: str | None) -> int | None:
     return data[0] if data is not None else None
 
 
+def twofactor_when(value: Any) -> str | None:  # noqa: ANN401
+    """Время подключения 2FA строкой — как его хранит отметка сессии (twofactor)."""
+    from savdex import twofactor
+
+    return twofactor._when(value)
+
+
 def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None:
     """
     Сотрудник, которому можно в админку, — или None.
@@ -127,7 +139,7 @@ def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None
     with connection.cursor() as cursor:
         cursor.execute(
             "select id, name, email, is_admin, admin_role, status, admin_permissions, "
-            "must_change_password, password, remember_token from users "
+            "must_change_password, password, remember_token, two_factor_confirmed_at from users "
             "where id = %s and deleted_at is null",
             [uid],
         )
@@ -152,7 +164,7 @@ def load_admin(connection: BaseDatabaseWrapper, uid: int) -> access.Admin | None
         role=row[4],
         status=str(row[5]),
         permissions=permissions if isinstance(permissions, dict) else {},
-        stamp=stamp(row[8], row[9]),
+        stamp=stamp(row[8], row[9], twofactor_when(row[10])),
     )
 
     if not admin.is_admin or admin.status != "active" or bool(row[7]):

@@ -19,6 +19,10 @@ dependencies = [
     "regex>=2024.11",
     "idna>=3.7",
     "pypinyin>=0.55",
+    # Второй фактор входа сотрудников (savdex/twofactor.py): коды TOTP и
+    # QR-код для приложения — без сторонних сервисов
+    "pyotp>=2.9",
+    "segno>=1.6",
 ]
 
 [dependency-groups]
@@ -61,14 +65,16 @@ strict = true
 plugins = ["mypy_django_plugin.main"]
 
 [tool.django-stubs]
-django_settings_module = "savdex.settings"
+# Те же savdex.settings, но с APP_ENV=local: без него настройки боевые и
+# без ключа не загружаются (tests/settings.py)
+django_settings_module = "tests.settings"
 
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "savdex.settings"
+DJANGO_SETTINGS_MODULE = "tests.settings"
 python_files = ["test_*.py"]
 testpaths = ["tests"]
 # Схему делает Laravel: у Django в проверочной базе не должно быть даже

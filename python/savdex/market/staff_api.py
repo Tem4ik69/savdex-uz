@@ -31,11 +31,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from django.db import connection
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
-from savdex import audit
+from savdex import audit, twofactor
 from savdex.access import Admin
 from savdex.bridge import load_admin
 from savdex.market import orders, sellers, warehouse
@@ -189,6 +190,26 @@ def _who(
             ),
         )
 
+    # Второй фактор: на складе — код из приложения-аутентификатора (TOTP,
+    # savdex/twofactor.py, проверка 16.12, №1); на пункте — код из Telegram
+    # ниже, а администратору заказов, которому код Telegram не нужен, — тоже
+    # TOTP. Не вводил — на страницу кода, оттуда обратно на экран
+    if (kind == "warehouse" or everything) and not _two_factor_ok(ctx, admin.id):
+        prefix = "" if ctx.locale == "ru" else f"/{ctx.locale}"
+        screen = f"{prefix}/market/{kind}"
+
+        return (
+            None,
+            ctx,
+            _json(
+                {
+                    "message": t("staff.two_factor_needed", ctx.locale),
+                    "login": f"{twofactor.PAGE}?next={quote(screen, safe='/')}",
+                },
+                401,
+            ),
+        )
+
     # Код из Telegram — сотруднику пункта, кроме самих адресов кода
     if kind == "point" and not everything and need_code and not _point_code_ok(ctx, admin.id):
         return (
@@ -206,6 +227,13 @@ def _point_store(ctx: Context) -> Any:  # noqa: ANN401
     started = session.start(ctx.request)
 
     return started[0] if started is not None else None
+
+
+def _two_factor_ok(ctx: Context, admin_id: int) -> bool:
+    """Код второго фактора в этой сессии уже введён — этим сотрудником."""
+    store = _point_store(ctx)
+
+    return store is not None and twofactor.passed(store.data, admin_id)
 
 
 def _point_code_ok(ctx: Context, admin_id: int) -> bool:

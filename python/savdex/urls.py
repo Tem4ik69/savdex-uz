@@ -89,6 +89,7 @@ urlpatterns = [
     # Вход и выход админки (шаг 67): раньше разделов Django — свои виды,
     # а не django.contrib.auth; без посредника входа (AdminMiddleware)
     path("py/admin/login/", adminlogin.login_page, name="savdex_admin_login"),
+    path("py/admin/login/2fa/", adminlogin.two_factor_page, name="savdex_admin_2fa"),
     # Бывшая панель Filament (этап 8): /admin… — в админку Django,
     # служебные адреса Livewire и Filament — 404
     re_path(r"^admin(?:/(?P<rest>.*))?$", fallback.admin, name="filament.redirect"),
