@@ -32,6 +32,9 @@ services:
       # ночная сверка оплат) — prod.yml из секретов; файл есть всегда,
       # пустой, если секрета нет (prod-app.sh)
       - ${SAVDEX_HOME:-/opt/savdex}/env/signals.env
+      # Отпечаток ключа шлюза Лианы (LIANA_MCP_KEY_SHA256, docs/liana.md) —
+      # prod.yml из секрета на машине админки; пустой — шлюза нет (prod-app.sh)
+      - ${SAVDEX_HOME:-/opt/savdex}/env/liana.env
       # Роль машины, адрес сайта — prod-app.sh; последним: перекрывает
       - ${SAVDEX_HOME:-/opt/savdex}/env/role.env
     volumes:
