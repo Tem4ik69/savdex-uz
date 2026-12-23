@@ -88,7 +88,7 @@ finish() {
         rm -f "$plain"
     fi
     if [ -n "$check_box" ]; then
-        docker rm -f "$check_box" > /dev/null 2>&1 || true
+        docker rm -fv "$check_box" > /dev/null 2>&1 || true
     fi
     if [ -n "$check_dir" ]; then
         rm -rf "$check_dir"
@@ -275,9 +275,12 @@ case "$what" in
         size=$(stat -c %s "$plain")
 
         # Временная база: без сети, вход без пароля — только изнутри
-        # контейнера; удаляется вместе с данными при любом исходе (finish)
+        # контейнера; удаляется вместе с данными при любом исходе (finish).
+        # Данные образ postgres держит в анонимном томе: docker rm без -v
+        # оставляет его — каждая проверка копила том с расшифрованной
+        # копией базы (17 ГБ к декабрю 2026)
         check_box=savdex-restore-check
-        docker rm -f "$check_box" > /dev/null 2>&1 || true
+        docker rm -fv "$check_box" > /dev/null 2>&1 || true
         docker run -d --rm --name "$check_box" --network none --memory 1g \
             -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=restore_check \
             postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 -c shared_buffers=128MB -c fsync=off -c synchronous_commit=off \
@@ -341,7 +344,7 @@ case "$what" in
             fi
             shares="$shares, $table $got из $old"
         done
-        docker rm -f "$check_box" > /dev/null 2>&1 || true
+        docker rm -fv "$check_box" > /dev/null 2>&1 || true
         check_box=""
 
         # Файлы: 20 случайных старше двух часов (свежие ещё могут ждать
