@@ -156,7 +156,7 @@ def test_релиз_не_берёт_образ_с_тестового():
 # ── Настройки ролей боевых машин ────────────────────────────────────
 
 
-def _роль(tmp_path: Path, роль: str) -> tuple[dict[str, str], Path]:
+def _роль(tmp_path: Path, роль: str, **ещё: str) -> tuple[dict[str, str], Path]:
     """prod-app.sh до запуска контейнеров: role.env и каталог настроек."""
     env_dir = tmp_path / "env"
     env_dir.mkdir()
@@ -187,6 +187,7 @@ def _роль(tmp_path: Path, роль: str) -> tuple[dict[str, str], Path]:
         DB_IP="10.0.1.30",
         ADMIN_IP="10.0.1.16",
         LOG=(tmp_path / "log").as_posix(),
+        **ещё,
     )
     assert "── " in итог.stdout, итог.stderr
 
@@ -231,6 +232,76 @@ def test_адрес_владельца_базы_только_у_migrate(tmp_path
 
     файлы = {f.name: f.read_text("utf-8") for f in (КОРЕНЬ / "deploy/prod/app").glob("*.yml")}
     assert [f for f, текст in файлы.items() if "/env/owner.env" in текст] == ["compose.migrate.yml"]
+
+
+# ── Шлюз Лианы (docs/liana.md) ──────────────────────────────────────
+
+
+def _блок(caddyfile: str, адрес: str) -> str:
+    """Блок сайта Caddy с этим адресом — до закрывающей скобки в начале строки."""
+    найдено = re.search(rf"^{re.escape(адрес)} \{{\n.*?^\}}\n", caddyfile, re.S | re.M)
+    assert найдено is not None, адрес
+
+    return найдено.group(0)
+
+
+def test_шлюз_лианы_только_для_anthropic(tmp_path: Path):
+    _, env_dir = _роль(tmp_path, "web", LIANA_MCP_DOMAIN="mcp.savdex.uz")
+    caddyfile = (env_dir / "Caddyfile").read_text(encoding="utf-8")
+
+    # На адресе сайта шлюза нет
+    сайт = _блок(caddyfile, "savdex.uz")
+    закрыт = r"@liana path /py/liana /py/liana/\*\n\thandle @liana \{\n\t\trespond 404"
+    assert re.search(закрыт, сайт)
+
+    # На своём адресе — только исходящие адреса Anthropic и только сам шлюз;
+    # к админке — с хостом сайта, остальным — 403
+    шлюз = _блок(caddyfile, "mcp.savdex.uz")
+    assert "remote_ip 160.79.104.0/21 153.61.208.0/20\n\t\tpath /py/liana/mcp\n" in шлюз
+    assert "reverse_proxy 10.0.1.16:10000 {\n\t\t\theader_up Host savdex.uz\n" in шлюз
+    assert "max_size 64KiB" in шлюз
+    assert re.search(r"\thandle \{\n\t\trespond 403\n", шлюз)
+    assert "auth.caddy" not in шлюз
+
+
+def test_без_адреса_шлюза_блока_нет(tmp_path: Path):
+    _, env_dir = _роль(tmp_path, "web")
+    caddyfile = (env_dir / "Caddyfile").read_text(encoding="utf-8")
+
+    assert "remote_ip" not in caddyfile and "@liana path" in caddyfile
+
+
+@pytest.mark.parametrize(
+    "адрес", ["savdex.uz", "mcp.savdex.uz {\n}\nevil.uz", "mcp", "-mcp.savdex.uz"]
+)
+def test_адрес_шлюза_только_имя_хоста(tmp_path: Path, адрес: str):
+    (tmp_path / "env").mkdir()
+    итог = _bash(
+        'bash "$SCRIPT" abc123 < /dev/null',
+        SCRIPT=(СЕРВЕР / "prod-app.sh").as_posix(),
+        SAVDEX_ROLE="web",
+        SAVDEX_HOME=tmp_path.as_posix(),
+        DB_IP="10.0.1.30",
+        ADMIN_IP="10.0.1.16",
+        LIANA_MCP_DOMAIN=адрес,
+    )
+
+    assert итог.returncode == 1 and "LIANA_MCP_DOMAIN" in итог.stderr
+    assert not (tmp_path / "env" / "Caddyfile").exists()
+
+
+def test_отпечаток_ключа_только_у_админки(tmp_path: Path):
+    _, env_dir = _роль(tmp_path, "admin")
+
+    # Нет секрета — пустой файл: compose поднимет контейнер, шлюза нет
+    assert (env_dir / "liana.env").read_text(encoding="utf-8") == ""
+    compose = (КОРЕНЬ / "deploy/prod/app/compose.yml").read_text(encoding="utf-8")
+    assert "/env/liana.env" in compose
+
+    # Пишет его выкладка только на машину админки — из секрета, через stdin
+    выкладка = (КОРЕНЬ / ".github/workflows/prod.yml").read_text(encoding="utf-8")
+    assert re.findall(r"\| ssh (\w+) '[^']*/opt/savdex/env/liana\.env'", выкладка) == ["admin"]
+    assert "LIANA_MCP_KEY_SHA256: ${{ secrets.LIANA_MCP_KEY_SHA256 }}" in выкладка
 
 
 def test_без_адреса_владельца_migrate_не_идёт(tmp_path: Path):

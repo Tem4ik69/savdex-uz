@@ -39,6 +39,8 @@ def _правило_админки() -> re.Pattern[str]:
         "/py/admin/exports/",
         "/py/login",
         "/py/logout",
+        # Шлюз Лианы отвечает только в процессе админки (docs/liana.md)
+        "/py/liana/mcp",
     ],
 )
 def test_адреса_админки_идут_в_её_процесс(path):
@@ -47,7 +49,15 @@ def test_адреса_админки_идут_в_её_процесс(path):
 
 @pytest.mark.parametrize(
     "path",
-    ["/py/up", "/py/whoami", "/py/static/admin/css/base.css", "/py/administrator", "/admin", "/"],
+    [
+        "/py/up",
+        "/py/whoami",
+        "/py/static/admin/css/base.css",
+        "/py/administrator",
+        "/py/lianas",
+        "/admin",
+        "/",
+    ],
 )
 def test_остальное_остаётся_сайту(path):
     assert not _правило_админки().search(path)
