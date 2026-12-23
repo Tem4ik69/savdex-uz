@@ -25,8 +25,11 @@ SAVDEX_PARITY_PG_URL=postgres://.../savdex_test uv run pytest -q
 Сайт локально:
 
 ```sh
-DJANGO_DATABASE_URL=postgres://... APP_KEY=base64:... uv run python manage.py runserver
+APP_ENV=local DJANGO_DATABASE_URL=postgres://... APP_KEY=base64:... uv run python manage.py runserver
 ```
+
+Без `APP_ENV=local` (или `testing`) Django считает окружение боевым: без
+отладки, только свои хосты, https.
 
 База — `DJANGO_DATABASE_URL`, иначе `DATABASE_URL`, иначе переменные
 `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`.

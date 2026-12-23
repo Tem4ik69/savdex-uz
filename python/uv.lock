@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -879,6 +879,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyotp"
+version = "2.12.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/0d/ae97f995208666bcf3e2ff671fcdf857e9eecbaee07886dd7fc366f7b17c/pyotp-2.12.5.tar.gz", hash = "sha256:523736bbde58bfed2dc08876dbd58fceca051bf8f48ca553063b73f033cda54c", size = 28957, upload-time = "2026-12-10T16:43:41.628Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/02/28219a3744301406909d1ba1ef21368d320ff06225f83801a0e9e9d257a1/pyotp-2.12.5-py3-none-any.whl", hash = "sha256:c1048a63b47a22bf59baa322f7799f0cac8fcf509d411fd1ca92dce0b087c827", size = 17374, upload-time = "2026-12-10T16:43:40.605Z" },
+]
+
+[[package]]
 name = "pypinyin"
 version = "0.55.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1075,8 +1084,10 @@ dependencies = [
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pyotp" },
     { name = "pypinyin" },
     { name = "regex" },
+    { name = "segno" },
     { name = "whitenoise" },
     { name = "xxhash" },
 ]
@@ -1104,8 +1115,10 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pillow", specifier = ">=13" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "pyotp", specifier = ">=2.9" },
     { name = "pypinyin", specifier = ">=0.55" },
     { name = "regex", specifier = ">=2024.11" },
+    { name = "segno", specifier = ">=1.6" },
     { name = "whitenoise", specifier = ">=6.7" },
     { name = "xxhash", specifier = ">=3.4" },
 ]
@@ -1119,6 +1132,15 @@ dev = [
     { name = "ruff", specifier = ">=0.7" },
     { name = "types-openpyxl", specifier = ">=3.1" },
     { name = "types-regex", specifier = ">=2026.9.10.20260911" },
+]
+
+[[package]]
+name = "segno"
+version = "1.6.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/2e/b396f750c53f570055bf5a9fc1ace09bed2dff013c73b7afec5702a581ba/segno-1.6.6.tar.gz", hash = "sha256:e60933afc4b52137d323a4434c8340e0ce1e58cec71439e46680d4db188f11b3", size = 1628586, upload-time = "2025-03-12T22:12:53.324Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/02/12c73fd423eb9577b97fc1924966b929eff7074ae6b2e15dd3d30cb9e4ae/segno-1.6.6-py3-none-any.whl", hash = "sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7", size = 76503, upload-time = "2025-03-12T22:12:48.106Z" },
 ]
 
 [[package]]

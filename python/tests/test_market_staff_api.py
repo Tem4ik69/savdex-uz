@@ -44,9 +44,26 @@ pytestmark = нужна_база
 API = "/market/api/"
 
 
+#: Время подключения второго фактора у сотрудников в проверках
+ПОДКЛЮЧЁН = "2026-12-16 10:00:00"
+
+
 def код_введён(uid: int) -> dict[str, Any]:
-    """Сессия сотрудника пункта, который уже ввёл код из Telegram."""
-    return {"market_point_code_ok": uid}
+    """
+    Сессия сотрудника, который уже ввёл код: из Telegram (пункт) и из
+    приложения-аутентификатора (склад, savdex/twofactor.py).
+    """
+    sql(
+        "update users set two_factor_secret = 'x', two_factor_confirmed_at = %s where id = %s",
+        [ПОДКЛЮЧЁН, uid],
+    )
+
+    import time
+
+    return {
+        "market_point_code_ok": uid,
+        "savdex_2fa": {"uid": uid, "at": ПОДКЛЮЧЁН, "ts": int(time.time())},
+    }
 
 
 def _get_json(сайт: str, path: str, uid: int) -> tuple[int, Any]:  # noqa: F811
@@ -413,7 +430,14 @@ def test_тексты_на_узбекском(сайт, место):  # noqa: F8
 
         данные = _продавец_и_товар(stock=1)
         _заказ(сайт, данные["вариант"])
-        сборка = _json(_get_as(сайт, "/uz/market/api/warehouse/picking", место["кладовщик"]))
+        сборка = _json(
+            _get_as(
+                сайт,
+                "/uz/market/api/warehouse/picking",
+                место["кладовщик"],
+                код_введён(место["кладовщик"]),
+            )
+        )
         assert сборка["orders"]
 
         for o in сборка["orders"]:
@@ -610,12 +634,17 @@ def test_короткая_сессия_пункта(сайт, место):  # no
     assert смена["ответ"]["status"] == 401
 
     # Суперадмин (видит все пункты) на экране пункта — без короткой сессии
+    суперадмин = сотрудник("superadmin")
     админ = отправить(
         сайт,
         API + "point/me?point=chilonzor",
         lambda: None,
-        uid=сотрудник("superadmin"),
-        данные={"market_point_seen": сейчас - staff_api.POINT_IDLE_SECONDS - 60},
+        uid=суперадмин,
+        данные={
+            # Кода Telegram ему не нужно, а второй фактор (TOTP) — нужен
+            "savdex_2fa": код_введён(суперадмин)["savdex_2fa"],
+            "market_point_seen": сейчас - staff_api.POINT_IDLE_SECONDS - 60,
+        },
         method="GET",
         headers=JSON,
     )
@@ -767,5 +796,39 @@ def test_код_входа_пункта_в_telegram(сайт, место, tmp_pa
     assert ответ["status"] == 200, ответ["body"]
     assert после["market_point_code_ok"] == сотрудник
 
-    # Склад кода не просит
-    assert _get_as(сайт, API + "warehouse/me", место["кладовщик"])["status"] == 200
+    # Склад кода из Telegram не просит — у него свой второй фактор (TOTP)
+    assert (
+        _get_as(сайт, API + "warehouse/me", место["кладовщик"], код_введён(место["кладовщик"]))[
+            "status"
+        ]
+        == 200
+    )
+
+
+def test_склад_без_второго_фактора_на_страницу_кода(сайт, место):  # noqa: F811
+    """
+    Проверка 16.12, №1: вошёл паролем, но кода из приложения в этой сессии
+    не вводил — 401 с адресом страницы кода, а оттуда — обратно на экран.
+    Отметка чужого сотрудника или старого подключения не годится.
+    """
+    import time
+
+    кладовщик = место["кладовщик"]
+    код_введён(кладовщик)
+
+    for данные in (
+        {},
+        {"savdex_2fa": {"uid": кладовщик, "at": "2020-01-01 00:00:00", "ts": int(time.time())}},
+        {"savdex_2fa": {"uid": место["чужой_кладовщик"], "at": ПОДКЛЮЧЁН, "ts": int(time.time())}},
+        # Код вводили больше 12 часов назад
+        {"savdex_2fa": {"uid": кладовщик, "at": ПОДКЛЮЧЁН, "ts": int(time.time()) - 13 * 3600}},
+    ):
+        ответ = _get_as(сайт, API + "warehouse/me", кладовщик, данные)
+        assert ответ["status"] == 401
+        assert _json(ответ)["login"] == "/py/admin/login/2fa/?next=/market/warehouse"
+
+    узбекский = _get_as(сайт, "/uz" + API + "warehouse/me", кладовщик, {})
+    assert _json(узбекский)["login"] == "/py/admin/login/2fa/?next=/uz/market/warehouse"
+    assert _json(узбекский)["message"] == (
+        "Kirishni autentifikator ilovasidagi kod bilan tasdiqlang."
+    )

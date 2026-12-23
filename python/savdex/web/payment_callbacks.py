@@ -496,6 +496,17 @@ def _numeric(value: Any) -> bool:  # noqa: ANN401
     )
 
 
+def strict() -> bool:
+    """
+    Боевой сайт для проверок оплаты: всё, кроме явных local, testing и
+    staging. Пустой или пропавший APP_ENV — боевой (как DEBUG в settings.py):
+    забытая переменная не должна молча снимать проверки.
+    """
+    env = (os.environ.get("APP_ENV") or "production").strip().lower()
+
+    return env not in ("local", "testing", "staging")
+
+
 def _merchant(ctx: Context, request: HttpRequest) -> HttpResponse:
     """UzumMerchantController::handle."""
     from savdex.web.views import not_found
@@ -510,9 +521,15 @@ def _merchant(ctx: Context, request: HttpRequest) -> HttpResponse:
 
     configured = os.environ.get("PAYMENTS_UZUM_SERVICE_ID") or ""
 
-    # Без serviceId запрос держит только Basic-авторизация. Отказывать
-    # нельзя: на боевом переменная может быть не задана, и оплата встанет
+    # Без serviceId запрос держит только Basic-авторизация. На боевом —
+    # отказ (проверка 16.12, №6): переменная обязана быть задана; на
+    # тестовом и у разработчика — только предупреждение
     if configured == "":
+        if strict():
+            log.error("payment.uzum.service_id_missing")
+
+            return merchant.error(ERROR_BAD_SERVICE_ID)
+
         log.warning("payment.uzum.service_id_missing")
 
     if configured != "" and _php_string(merchant.input("serviceId") or "") != configured:
@@ -607,16 +624,17 @@ def order_completed(config: UzumConfig, order_id: str) -> bool:
 def amount_matches(payment: dict[str, Any], amount: int | None, order_id: str) -> bool:
     """
     Списано ровно по счёту (сумы × 100 = тийины). Сумму Uzum не прислал —
-    сверить нечем: не отказываем (иначе встанет оплата), но пишем в журнал.
+    сверить нечем: не засчитываем (проверка 16.12, №5), счёт остаётся
+    неоплаченным и разбирается по сверке, в журнале — ошибка.
     """
     expected = int(payment["amount"] or 0) * 100
 
     if amount is None:
-        log.warning(
+        log.error(
             "payment.uzum.amount_missing", extra={"payment": payment["number"], "order": order_id}
         )
 
-        return True
+        return False
 
     if amount != expected:
         log.error(
@@ -644,7 +662,18 @@ def _webhook(ctx: Context, request: HttpRequest) -> HttpResponse:
         return not_found(ctx)
 
     config = UzumConfig.from_env()
-    ips = [ip for ip in (os.environ.get("PAYMENTS_UZUM_CALLBACK_IPS") or "").split(",") if ip]
+    ips = [
+        ip.strip()
+        for ip in (os.environ.get("PAYMENTS_UZUM_CALLBACK_IPS") or "").split(",")
+        if ip.strip()
+    ]
+
+    # На боевом вебхук без списка адресов Uzum не работает (проверка 16.12,
+    # №5), как провайдеры маркетплейса (market/payments/base.py, active)
+    if not ips and strict():
+        log.error("payment.uzum.callback_ips_missing", extra={"provider": provider})
+
+        return _gateway_response(False)
 
     if ips and audit.client_ip(request) not in ips:
         log.warning("payment.callback.bad_signature", extra={"provider": provider})

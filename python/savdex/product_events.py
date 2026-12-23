@@ -28,6 +28,7 @@ import httpx
 from django.db import connection, transaction
 
 from savdex.guards import allowed_writes
+from savdex.masking import http_error
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +169,9 @@ def send_purchases(now: datetime | None = None, due: datetime | None = None) -> 
             )
             response.raise_for_status()
         except httpx.HTTPError as e:
-            log.warning("product_events.ga4_failed: %s", e)
+            # Только код ответа или вид сбоя: в тексте ошибки httpx — адрес
+            # с api_secret
+            log.warning("product_events.ga4_failed: %s", http_error(e))
 
             break
 

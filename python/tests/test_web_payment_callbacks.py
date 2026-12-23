@@ -833,8 +833,9 @@ def test_вебхук(сайт, касса, body, режим, подготовк
         ({"amount": 150000, "completedAmount": 150000}, "paid", 150000),
         # Сумма во вложенном узле, рядом со статусом
         ({"orderStatus": "X", "order": {"status": "COMPLETED", "amount": 150000}}, "paid", 150000),
-        # Uzum суммы не прислал — начисляем как раньше, сумма неизвестна
-        ({}, "paid", None),
+        # Uzum суммы не прислал — сверить нечем: не начисляем, на сверку
+        # (проверка 16.12, №5)
+        ({}, "pending", None),
         # Списано не по счёту — деньги взяты, но не начисляем: на сверку
         ({"amount": 100}, "pending", 100),
         ({"amount": 150000, "completedAmount": 1000}, "pending", 1000),
@@ -844,12 +845,14 @@ def test_вебхук_сумма(сайт, касса, статус, счёт_, 
     """Сумма — из ответа getOrderStatus (тело вебхука не подписано), сверяется со счётом."""
     касса.режим = "completed"
     касса.статус = статус
+    касса.сумма_по_счёту = False
     тело_ = {"orderId": "ORD-SVD-000001", "operationState": "SUCCESS", "amount": 150000}
 
     try:
         итог = вызов(сайт, касса, "/payments/uzum/callback", тело_, сброс(), вход=None)
     finally:
         касса.статус = {}
+        касса.сумма_по_счёту = True
 
     база = итог["база"]
 
@@ -1004,6 +1007,61 @@ def test_вебхук_чужой_адрес(сайт, касса):
     assert (итог["ответ"]["status"], ответ(итог)) == ОТКАЗ
     assert итог["база"]["transactions"] == []
     assert итог["база"]["payments"][0][1] == "pending"
+
+
+#: Боевой сайт (payment_callbacks.strict): APP_ENV=production; хосты — любые,
+#: клиент проверок ходит по http и с адресом testserver
+БОЕВОЙ = {"APP_ENV": "production", "DJANGO_ALLOWED_HOSTS": "*"}
+
+
+@pytest.mark.parametrize("app_env", ["production", ""])
+def test_вебхук_на_боевом_без_списка_адресов_не_работает(сайт, касса, app_env):
+    """Проверка 16.12, №5: пустой PAYMENTS_UZUM_CALLBACK_IPS на боевом — отказ."""
+    касса.режим = "completed"
+    итог = вызов(
+        сайт,
+        касса,
+        "/payments/uzum/callback",
+        {"orderId": "ORD-SVD-000001", "operationState": "SUCCESS"},
+        сброс(),
+        вход=None,
+        env={**БОЕВОЙ, "APP_ENV": app_env, "PAYMENTS_UZUM_CALLBACK_IPS": ""},
+    )
+
+    assert (итог["ответ"]["status"], ответ(итог)) == ОТКАЗ
+    assert итог["база"]["transactions"] == []
+    assert итог["база"]["payments"][0][1] == "pending"
+
+
+def test_вебхук_на_боевом_со_списком_адресов_работает(сайт, касса):
+    касса.режим = "completed"
+    итог = вызов(
+        сайт,
+        касса,
+        "/payments/uzum/callback",
+        {"orderId": "ORD-SVD-000001", "operationState": "SUCCESS"},
+        сброс(),
+        вход=None,
+        env={**БОЕВОЙ, "PAYMENTS_UZUM_CALLBACK_IPS": "127.0.0.1"},
+    )
+
+    assert (итог["ответ"]["status"], ответ(итог)) == ПРИНЯТ
+    assert итог["база"]["payments"][0][1] == "paid"
+
+
+def test_merchant_на_боевом_без_service_id_отказ(сайт, касса):
+    """Проверка 16.12, №6: без PAYMENTS_UZUM_SERVICE_ID на боевом — отказ."""
+    итог = вызов(
+        сайт,
+        касса,
+        "/payments/uzum/callback/check",
+        тело("check", params=СЧЁТ),
+        сброс(),
+        env={**БОЕВОЙ, "PAYMENTS_UZUM_SERVICE_ID": ""},
+    )
+
+    assert итог["ответ"]["status"] == 400
+    assert (ответ(итог)["status"], ответ(итог)["errorCode"]) == ("FAILED", 10006)
 
 
 @pytest.mark.parametrize("provider", ["payme", "click"])

@@ -32,8 +32,8 @@
 # Секреты и переменные (Settings → Secrets and variables → Actions):
 #   secrets.STAGING_SSH_KEY    закрытый SSH-ключ тестового — в окружении
 #                              staging (Settings → Environments), открытая
-#                              часть — в машине. Нет его — берётся прежний
-#                              общий DEPLOY_SSH_KEY, с предупреждением
+#                              часть — в машине. Нет его — выкладка падает:
+#                              ключ боевых машин сюда не берётся
 #   secrets.STAGING_PASSWORD   пароль на тестовый сайт (логин savdex)
 #   vars.STAGING_HOST          публичный IP машины
 #   vars.STAGING_HOST_KEY      ключ машины («ssh-ed25519 AAAA…») — защищает
@@ -141,17 +141,14 @@ jobs:
 
       - name: SSH
         env:
-          # Свой ключ тестового — из окружения staging. Пока его не завели,
-          # работает прежний общий: выкладка не останавливается
-          SSH_KEY: ${{ secrets.STAGING_SSH_KEY || secrets.DEPLOY_SSH_KEY }}
-          KEY_NAME: ${{ secrets.STAGING_SSH_KEY != '' && 'STAGING_SSH_KEY' || 'DEPLOY_SSH_KEY' }}
+          # Только свой ключ тестового — из окружения staging. Ключ боевых
+          # машин сюда не берётся даже запасным: у staging нет одобрения
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KEY_NAME: STAGING_SSH_KEY
         run: |
           if [ -z "$SSH_KEY" ]; then
             echo "::error::Нет секрета STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
             exit 1
-          fi
-          if [ "$KEY_NAME" != STAGING_SSH_KEY ]; then
-            echo "::warning title=Ключ SSH::Тестовый ещё на общем ключе DEPLOY_SSH_KEY. Заведите свой — секрет STAGING_SSH_KEY в окружении staging (deploy/README.md, «Ключи SSH»)"
           fi
           install -d -m 700 ~/.ssh
           # Ключ, вставленный в секрет из Блокнота, приходит с переносами

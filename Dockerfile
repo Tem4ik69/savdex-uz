@@ -62,13 +62,15 @@ RUN mkdir -p storage/app/public storage/app/private storage/framework/cache/data
 # открытым на запись всем) при работе не нужен. Стили и скрипты админки Django собираются
 # в python/staticfiles — их отдаёт сам Django (whitenoise) по /py/static/.
 COPY python ./python
+# Статика — с APP_ENV=local только на эту команду: ключа при сборке нет, а
+# без APP_ENV настройки боевые и без ключа не загружаются (savdex/settings.py)
 COPY --from=ghcr.io/astral-sh/uv:0.8.17@sha256:e4644cb5bd56fdc2c5ea3ee0525d9d21eed1603bccd6a21f887a938be7e85be1 /uv /usr/local/bin/uv
 RUN cd python \
     && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --no-cache --compile-bytecode \
         --python /usr/bin/python3 \
     && rm -f .venv/.lock \
     && .venv/bin/python -c "import django, openpyxl, psycopg, httpx, bcrypt, whitenoise, PIL, cryptography, gunicorn" \
-    && .venv/bin/python manage.py collectstatic --noinput --verbosity 0
+    && APP_ENV=local .venv/bin/python manage.py collectstatic --noinput --verbosity 0
 
 COPY docker/apache-python.conf /etc/apache2/conf-available/savdex-python.conf
 COPY docker/apache-site.conf /etc/apache2/sites-available/savdex.conf

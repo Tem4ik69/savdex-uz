@@ -27,6 +27,8 @@ from savdex import bridge
 
 #: Страница входа (savdex/adminlogin.py)
 LOGIN = "/py/admin/login/"
+#: Выход (savdex/adminlogin.py, logout)
+LOGOUT = "/py/admin/logout/"
 
 
 def _to_login(path: str) -> HttpResponseRedirect:
@@ -40,9 +42,11 @@ class AdminMiddleware:
 
     На каждом запросе заново: подпись куки → номер → пользователь из
     базы с его ролью и правами. Куки нет или она истекла — сессия сайта
-    (Laravel): вошедший на сайт сотрудник проходит без повторного входа,
-    кука выдаётся заново. Не вошёл — на страницу входа; с выданным
-    паролем — на его смену (RequirePasswordChange).
+    (Laravel): вошедший на сайт сотрудник, уже вводивший в этой сессии
+    код второго фактора, проходит без повторного входа, кука выдаётся
+    заново; не вводивший — на страницу кода (savdex/twofactor.py). Не
+    вошёл — на страницу входа; с выданным паролем — на его смену
+    (RequirePasswordChange).
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponseBase]) -> None:
@@ -83,6 +87,26 @@ class AdminMiddleware:
 
             if admin is None:
                 return _refused(connections["default"], visitor.user_id)
+
+            # Пароль на сайте — ещё не вход в админку: нужен код второго
+            # фактора в этой сессии (savdex/twofactor.py)
+            from savdex import twofactor
+
+            if not twofactor.passed(visitor.session, admin.id):
+                # Выйти можно и без кода: выход закрывает сессию сайта. Вид
+                # выхода админки Django пускает только «вошедшего» — без
+                # куки входа, она выдаётся только после кода
+                if request.path == LOGOUT and request.method == "POST":
+                    from savdex.adminsite import StaffUser
+
+                    request.admin = admin  # type: ignore[attr-defined]
+                    request.user = StaffUser(admin)  # type: ignore[assignment]
+
+                    return self.get_response(request)
+
+                return HttpResponseRedirect(
+                    f"{twofactor.PAGE}?next={quote(request.get_full_path(), safe='/')}"
+                )
 
             fresh = True
 

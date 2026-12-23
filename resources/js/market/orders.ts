@@ -1,3 +1,4 @@
+import { assignSafe } from '@/lib/safeRedirect';
 import { api, ApiError } from '@/market/api';
 import { dateText } from '@/market/format';
 import { lang } from '@/market/lang';
@@ -55,7 +56,8 @@ export async function payByCard(number: string): Promise<boolean> {
         try {
             const { redirect } = await api<{ redirect: string }>(`orders/${number}/pay`, { body: { provider } });
 
-            window.location.assign(redirect);
+            // Адрес не прошёл проверку — как отказ оплаты: сообщение, остаёмся
+            if (!assignSafe(redirect)) throw new ApiError(lang(commonText).payFailed, 0);
 
             return true;
         } catch (error) {

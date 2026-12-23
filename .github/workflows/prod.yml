@@ -62,7 +62,7 @@
 #   vars.PROD_HOST               публичный IP сети savdex-prod
 #   vars.PROD_WEB_IP, PROD_ADMIN_IP, PROD_DB_IP  частные адреса машин (10.…)
 #   vars.PROD_DOMAIN             адрес сайта; не savdex.uz — сайт под паролем
-#   vars.PROD_KNOWN_HOSTS        ключи машин (строки known_hosts) — подскажет первый запуск
+#   vars.PROD_KNOWN_HOSTS        ключи машин (строки known_hosts); без неё релиз не идёт
 #
 # Репозиторий публичный, журналы Actions видят все: пароли, ключи и
 # значения настроек в журнал не выводятся.
@@ -311,41 +311,21 @@ jobs:
             ServerAliveInterval 30
           CONF
 
-          # Ключи машин: из переменной PROD_KNOWN_HOSTS, иначе — с самих
-          # машин (машина сайта — напрямую, остальные — через неё, по
-          # частной сети) и подсказка, что сохранить
-          if [ -n "$KNOWN_HOSTS" ]; then
-            # Из формы GitHub значение приходит с переносами Windows (\r), а
-            # ssh такие строки не читает; строка без адреса и типа ключа —
-            # скопирована не целиком, ssh её молча пропустит
-            printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' | sed '/^[[:space:]]*$/d' > ~/.ssh/known_hosts
-            bad=$(awk 'NF < 3 || $2 !~ /^(ssh-|ecdsa-)/ {print NR}' ~/.ssh/known_hosts | paste -sd, -)
-            if [ -n "$bad" ]; then
-              echo "::error::В переменной PROD_KNOWN_HOSTS строки $bad не похожи на «адрес ssh-ed25519 ключ» — скопированы не целиком. Удалите переменную и запустите релиз: он сам покажет верное значение в сводке."
-              exit 1
-            fi
-          else
-            ssh-keyscan -t ed25519 "$HOST" 2>/dev/null > ~/.ssh/known_hosts
-            web_key=$(cut -d' ' -f2- ~/.ssh/known_hosts)
-            # До подготовки машин пользователя deploy ещё нет — через root
-            for ip in "$ADMIN_IP" "$DB_IP"; do
-              found=$(ssh -o User=root "$HOST" "ssh-keyscan -t ed25519 $ip 2>/dev/null" \
-                || ssh web "ssh-keyscan -t ed25519 $ip 2>/dev/null" || true)
-              if [ -z "$found" ]; then
-                echo "::error::Машина $ip не отвечает по SSH из частной сети — проверьте, что она запущена и в сети savdex-prod."
-                exit 1
-              fi
-              printf '%s\n' "$found" >> ~/.ssh/known_hosts
-            done
-            printf '%s %s\n' "$WEB_IP" "$web_key" >> ~/.ssh/known_hosts
-            # В блоке кода: обычным текстом сводка склеивает строки в одну
-            {
-              echo "Ключи машин не закреплены. Сохраните переменную PROD_KNOWN_HOSTS — всё из блока ниже, целиком:"
-              echo '```'
-              cat ~/.ssh/known_hosts
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::Ключи машин не закреплены — значение для переменной PROD_KNOWN_HOSTS в сводке запуска (Summary)."
+          # Ключи машин — только из переменной PROD_KNOWN_HOSTS. Без неё релиз
+          # останавливается: ключ, снятый ssh-keyscan, никем не проверен, и
+          # подменённая машина получила бы ключ выкладки и секреты
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::Нет переменной PROD_KNOWN_HOSTS — ключей боевых машин. Снимите их на самих машинах (cat /etc/ssh/ssh_host_ed25519_key.pub) и сохраните строки «адрес ssh-ed25519 ключ» (deploy/README.md, PROD_KNOWN_HOSTS)."
+            exit 1
+          fi
+          # Из формы GitHub значение приходит с переносами Windows (\r), а
+          # ssh такие строки не читает; строка без адреса и типа ключа —
+          # скопирована не целиком, ssh её молча пропустит
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' | sed '/^[[:space:]]*$/d' > ~/.ssh/known_hosts
+          bad=$(awk 'NF < 3 || $2 !~ /^(ssh-|ecdsa-)/ {print NR}' ~/.ssh/known_hosts | paste -sd, -)
+          if [ -n "$bad" ]; then
+            echo "::error::В переменной PROD_KNOWN_HOSTS строки $bad не похожи на «адрес ssh-ed25519 ключ» — скопированы не целиком."
+            exit 1
           fi
           # Ключ машины сайта по частному адресу — для машины админки
           # (prod-build.sh шлёт образ по частной сети)

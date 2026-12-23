@@ -118,3 +118,49 @@ def test_httpx_не_пишет_адреса_запросов():
     )
     assert итог.returncode == 0, итог.stderr
     assert итог.stdout.split() == ["30", "30"]
+
+
+@pytest.mark.parametrize(
+    ("app_env", "debug"),
+    [
+        (None, "False"),
+        ("", "False"),
+        ("production", "False"),
+        ("staging", "False"),
+        ("prod", "False"),
+        ("local", "True"),
+        ("testing", "True"),
+        (" Local ", "True"),
+    ],
+)
+def test_отладка_только_с_явным_local_или_testing(app_env, debug):
+    """
+    Пропавший APP_ENV — боевой режим, а не DEBUG со страницей ошибок
+    (проверка 16.12, №4). Ключ задан: без него боевой режим не запускается.
+    """
+    окружение = {k: v for k, v in os.environ.items() if k != "APP_ENV"}
+
+    if app_env is not None:
+        окружение["APP_ENV"] = app_env
+
+    итог = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import django; django.setup(); from django.conf import settings; "
+            "print(settings.DEBUG)",
+        ],
+        cwd=КОРЕНЬ,
+        env={
+            **окружение,
+            "DJANGO_SETTINGS_MODULE": "savdex.settings",
+            "DATABASE_URL": "sqlite://:memory:",
+            "DJANGO_SECRET_KEY": "проверка-ключ-" + "x" * 40,
+            "PYTHONPATH": str(КОРЕНЬ),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert итог.returncode == 0, итог.stderr
+    assert итог.stdout.strip() == debug

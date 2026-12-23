@@ -69,11 +69,12 @@ SECRET_KEY = (
 )
 SECRET_KEY_IS_REAL = bool(os.environ.get("DJANGO_SECRET_KEY") or _app_key())
 
-# Отладка — только на машине разработчика: local или testing. Любое
-# другое значение (опечатка «prod», «stage») — боевой режим, а не
-# страница ошибки с настройками и кусками кода у посетителя. Без APP_ENV —
-# local: образ (Dockerfile) задаёт production сам
-DEBUG = os.environ.get("APP_ENV", "local") in ("local", "testing")
+# Отладка — только на машине разработчика: local или testing, заданные
+# явно. Любое другое значение (опечатка «prod», «stage») и пустой или
+# пропавший APP_ENV — боевой режим, а не страница ошибки с настройками и
+# кусками кода у посетителя (проверка 16.12, №4). У разработчика APP_ENV=local
+# — в .env (.env.example); проверки задают его сами (tests/settings.py)
+DEBUG = (os.environ.get("APP_ENV") or "production").strip().lower() in ("local", "testing")
 
 # Ключ разработчика известен всем: им же подписаны куки сообщений, токены
 # отписки и коды Telegram — на боевом их подделал бы кто угодно. Без

@@ -5,6 +5,7 @@ import { Link } from '@/components/ui/Link';
 import { MarketLayout } from '@/layouts/MarketLayout';
 import { api, ApiError, useApi } from '@/market/api';
 import { lang } from '@/market/lang';
+import { assignSafe } from '@/lib/safeRedirect';
 import { notify } from '@/market/store';
 import { sellText } from '@/market/text/sell';
 import type { SellerApplication } from '@/market/types';
@@ -171,7 +172,7 @@ function Application({ state, onSent }: { state: SellerApplication; onSent: (nex
         try {
             const { redirect } = await api<{ redirect: string }>('oneid/start', { body: { offer: true } });
 
-            window.location.assign(redirect);
+            if (!assignSafe(redirect)) throw new ApiError(L.oneidFailed, 0);
         } catch (failure) {
             setProblem(failure instanceof ApiError ? failure.message : L.oneidFailed);
             setSending(null);
