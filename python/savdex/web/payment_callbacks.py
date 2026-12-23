@@ -668,12 +668,15 @@ def _webhook(ctx: Context, request: HttpRequest) -> HttpResponse:
         if ip.strip()
     ]
 
-    # На боевом вебхук без списка адресов Uzum не работает (проверка 16.12,
-    # №5), как провайдеры маркетплейса (market/payments/base.py, active)
-    if not ips and strict():
-        log.error("payment.uzum.callback_ips_missing", extra={"provider": provider})
+    # На боевом без списка адресов Uzum (проверка 16.12, №5) верим только
+    # тому, что можно перепроверить: успех ниже спрашиваем у самого Uzum, и
+    # сумму берём из его ответа. Отказать совсем нельзя: деньги к этому
+    # времени уже списаны, и покупатель остался бы без тарифа. Прочие
+    # состояния ничем не подтверждены — их не записываем
+    unlisted = not ips and strict()
 
-        return _gateway_response(False)
+    if unlisted:
+        log.warning("payment.uzum.callback_ips_missing", extra={"provider": provider})
 
     if ips and audit.client_ip(request) not in ips:
         log.warning("payment.callback.bad_signature", extra={"provider": provider})
@@ -691,6 +694,9 @@ def _webhook(ctx: Context, request: HttpRequest) -> HttpResponse:
 
     state = state_raw.upper()
     charged: int | None = None
+
+    if unlisted and state != "SUCCESS":
+        return _gateway_response(True)
 
     if state == "SUCCESS":
         completed, charged = order_status(config, order_id)
